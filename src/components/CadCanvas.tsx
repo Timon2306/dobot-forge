@@ -9,11 +9,13 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
+import type { ZPlane } from '../lib/bedLeveling';
 import type { Translator } from '../lib/i18n';
 import type { Pose } from '../types/dobot';
 import type {
   PaperOverlayConfig,
   Point2D,
+  ProbePoint,
   RapidMove,
   Transform2D,
   WorkspaceConfig,
@@ -25,6 +27,7 @@ interface CadCanvasProps {
   workspace: WorkspaceConfig;
   paper: PaperOverlayConfig;
   onPaperChange: (next: PaperOverlayConfig) => void;
+  zPlane: ZPlane | null;
   showDimensions: boolean;
   segments: WorldSegment[];
   rapids: RapidMove[];
@@ -57,6 +60,7 @@ export function CadCanvas(props: CadCanvasProps) {
     workspace,
     paper,
     onPaperChange,
+    zPlane,
     showDimensions,
     segments,
     rapids,
@@ -139,11 +143,13 @@ export function CadCanvas(props: CadCanvasProps) {
     return { corners, rotHandle, scaleHandle };
   }, [transform, view.scale]);
 
-  const addProbePoint = (pt: Point2D) => {
-    const nextPts = [
-      ...paper.customPoints,
-      { x: Number(pt.x.toFixed(1)), y: Number(pt.y.toFixed(1)) },
-    ];
+  const addProbePoint = (pt: ProbePoint) => {
+    const entry: ProbePoint = {
+      x: Number(pt.x.toFixed(1)),
+      y: Number(pt.y.toFixed(1)),
+      ...(typeof pt.z === 'number' ? { z: Number(pt.z.toFixed(2)) } : {}),
+    };
+    const nextPts = [...paper.customPoints, entry];
     onPaperChange({
       ...paper,
       preset: 'polygon',
@@ -274,12 +280,12 @@ export function CadCanvas(props: CadCanvasProps) {
         }
       }
 
-      // Draw vertex markers #1..#N
+      // Draw vertex markers #1..#N (with probed Z if captured from arm)
       pts.forEach((p, idx) => {
         const sp = worldToScreen(p.x, p.y);
         ctx.beginPath();
         ctx.arc(sp.x, sp.y, 4, 0, Math.PI * 2);
-        ctx.fillStyle = '#f59e0b';
+        ctx.fillStyle = typeof p.z === 'number' ? '#16a34a' : '#f59e0b';
         ctx.fill();
         ctx.strokeStyle = '#0d0e10';
         ctx.lineWidth = 1;
@@ -287,7 +293,8 @@ export function CadCanvas(props: CadCanvasProps) {
         ctx.font = 'bold 10px ui-monospace, monospace';
         ctx.fillStyle = '#e5e7eb';
         ctx.textAlign = 'left';
-        ctx.fillText(`#${idx + 1}`, sp.x + 6, sp.y - 6);
+        const zTxt = typeof p.z === 'number' ? ` Z${p.z.toFixed(1)}` : '';
+        ctx.fillText(`#${idx + 1}${zTxt}`, sp.x + 6, sp.y - 6);
       });
 
       ctx.restore();
@@ -728,7 +735,7 @@ export function CadCanvas(props: CadCanvasProps) {
             <div className="flex items-center gap-1 flex-wrap">
               <button
                 type="button"
-                onClick={() => addProbePoint({ x: pose.x, y: pose.y })}
+                onClick={() => addProbePoint({ x: pose.x, y: pose.y, z: pose.z })}
                 className="h-[22px] px-1.5 flex items-center gap-1 bg-[#f59e0b]/15 hover:bg-[#f59e0b]/25 border border-[#f59e0b] rounded-[2px] text-[10px] text-[#f59e0b]"
               >
                 <Crosshair className="w-3 h-3" strokeWidth={1.5} />
@@ -776,6 +783,24 @@ export function CadCanvas(props: CadCanvasProps) {
 
             <div className="text-[9px] text-[#8b929e] leading-snug">
               {t.probeHint.replace('{n}', String(paper.customPoints.length))}
+            </div>
+
+            <div className="border-t border-[#262a31] pt-1.5 space-y-1">
+              <label className="flex items-center gap-1.5 text-[10px] text-[#e5e7eb]">
+                <input
+                  type="checkbox"
+                  checked={paper.autoLevelZ}
+                  disabled={!zPlane}
+                  onChange={(e) => onPaperChange({ ...paper, autoLevelZ: e.target.checked })}
+                  className="accent-[#16a34a]"
+                />
+                <span className={!zPlane ? 'text-[#5c6370]' : ''}>{t.autoLevelZ}</span>
+              </label>
+              <div className="font-mono text-[9px] text-[#8b929e]">
+                {zPlane
+                  ? `${t.tiltLabel.replace('{v}', zPlane.tiltMm.toFixed(2))} (${zPlane.sampleCount} Z)`
+                  : t.need3ArmPts}
+              </div>
             </div>
           </div>
         )}

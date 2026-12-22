@@ -9,6 +9,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { TopBar, type ActiveTab } from './components/TopBar';
 import { useDobotTelemetry } from './hooks/useDobotTelemetry';
 import { useEStopHotkey } from './hooks/useEStopHotkey';
+import { fitZPlane } from './lib/bedLeveling';
 import { parseGcodeToVectors } from './lib/gcodeParser';
 import { getTranslations, type Language } from './lib/i18n';
 import { loadImageFile, traceImageToVectors, type LoadedImage } from './lib/imageToVectors';
@@ -54,6 +55,7 @@ const INITIAL_PAPER: PaperOverlayConfig = {
   centerY: 0,
   angleDeg: 0,
   customPoints: [],
+  autoLevelZ: false,
 };
 
 const INITIAL_IMAGE_CFG: ImageTraceConfig = {
@@ -304,6 +306,8 @@ export function App() {
     }
   };
 
+  const zPlane = useMemo(() => fitZPlane(paper.customPoints), [paper.customPoints]);
+
   const toolpath = useMemo(() => {
     if (!source) {
       return {
@@ -330,12 +334,13 @@ export function App() {
       workspace,
       tool,
       zCal,
+      zPlane: paper.autoLevelZ ? zPlane : null,
       laser: laserConfig,
       cutSpeedMmS: effectiveSpeed,
       startPos: { x: pose.x, y: pose.y },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, transform, hatchConfig, optimizePath, workspace, tool, zCal, laserConfig, motion.xyzVel, motion.velocityRatio]);
+  }, [source, transform, hatchConfig, optimizePath, workspace, tool, zCal, paper.autoLevelZ, zPlane, laserConfig, motion.xyzVel, motion.velocityRatio]);
 
   const handleConnect = async () => {
     setActiveError(null);
@@ -491,6 +496,7 @@ export function App() {
               workspace={workspace}
               paper={paper}
               onPaperChange={setPaper}
+              zPlane={zPlane}
               showDimensions={showDimensions}
               segments={toolpath.segments}
               rapids={toolpath.rapids}

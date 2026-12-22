@@ -51,6 +51,10 @@ export interface ImportedVectorSource {
   bounds: Bounds2D;
 }
 
+export interface ProbePoint extends Point2D {
+  z?: number;
+}
+
 export type PaperPresetId = 'none' | 'a4' | 'a5' | 'a6' | 'sq100' | 'custom' | 'polygon';
 
 export interface PaperOverlayConfig {
@@ -61,7 +65,8 @@ export interface PaperOverlayConfig {
   centerX: number;
   centerY: number;
   angleDeg: number;
-  customPoints: Point2D[];
+  customPoints: ProbePoint[];
+  autoLevelZ: boolean;
 }
 
 export interface ImageTraceConfig {

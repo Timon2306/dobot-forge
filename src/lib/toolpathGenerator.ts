@@ -10,6 +10,7 @@ import type {
   WorkspaceConfig,
   WorldSegment,
 } from '../types/geometry';
+import { evalZPlane, type ZPlane } from './bedLeveling';
 import { generateHatchFill } from './hatchFill';
 import { optimizePolylines } from './pathOptimizer';
 import { isSegmentInWorkspace } from './workspace';
@@ -58,6 +59,7 @@ export function buildToolpath(opts: {
   workspace: WorkspaceConfig;
   tool: ToolType;
   zCal: ZCalibration;
+  zPlane?: ZPlane | null;
   laser: LaserConfig;
   cutSpeedMmS: number;
   startPos: Point2D;
@@ -126,12 +128,13 @@ export function buildToolpath(opts: {
 
   // Generate Dobot queue commands
   const commands: JobCommand[] = [];
-  const workZ = opts.zCal.workZ;
-  const liftZ = opts.zCal.workZ + Math.max(1, opts.zCal.penLiftZ);
-  const travelZ =
+  const zAt = (x: number, y: number) =>
+    opts.zPlane ? Number(evalZPlane(opts.zPlane, x, y).toFixed(3)) : opts.zCal.workZ;
+  const penLift = Math.max(1, opts.zCal.penLiftZ);
+  const travelZ = (x: number, y: number) =>
     opts.tool === 'laser' && opts.laser.safeTravelZEnabled
       ? opts.laser.safeTravelZ
-      : workZ;
+      : zAt(x, y);
 
   const pushLaserOff = () => {
     if (opts.laser.mode === 'pwm') {
@@ -168,7 +171,7 @@ export function buildToolpath(opts: {
         mode: 'MovjXyz',
         x: first.x,
         y: first.y,
-        z: travelZ,
+        z: travelZ(first.x, first.y),
         r: 0,
         isRapid: true,
         segmentIndex: 0,
@@ -179,12 +182,13 @@ export function buildToolpath(opts: {
   for (const seg of segments) {
     const first = seg.points[0];
     if (opts.tool === 'pen') {
+      const zStart = zAt(first.x, first.y);
       commands.push({
         kind: 'movePtp',
         mode: 'MovlXyz',
         x: first.x,
         y: first.y,
-        z: liftZ,
+        z: zStart + penLift,
         r: 0,
         isRapid: true,
         segmentIndex: seg.index,
@@ -194,18 +198,19 @@ export function buildToolpath(opts: {
         mode: 'MovlXyz',
         x: first.x,
         y: first.y,
-        z: workZ,
+        z: zStart,
         r: 0,
         isRapid: false,
         segmentIndex: seg.index,
       });
       for (let i = 1; i < seg.points.length; i++) {
+        const pt = seg.points[i];
         commands.push({
           kind: 'movePtp',
           mode: 'MovlXyz',
-          x: seg.points[i].x,
-          y: seg.points[i].y,
-          z: workZ,
+          x: pt.x,
+          y: pt.y,
+          z: zAt(pt.x, pt.y),
           r: 0,
           isRapid: false,
           segmentIndex: seg.index,
@@ -217,7 +222,7 @@ export function buildToolpath(opts: {
         mode: 'MovlXyz',
         x: last.x,
         y: last.y,
-        z: liftZ,
+        z: zAt(last.x, last.y) + penLift,
         r: 0,
         isRapid: true,
         segmentIndex: seg.index,
@@ -230,19 +235,20 @@ export function buildToolpath(opts: {
         mode: 'MovlXyz',
         x: first.x,
         y: first.y,
-        z: workZ,
+        z: zAt(first.x, first.y),
         r: 0,
         isRapid: true,
         segmentIndex: seg.index,
       });
       pushLaserOn();
       for (let i = 1; i < seg.points.length; i++) {
+        const pt = seg.points[i];
         commands.push({
           kind: 'movePtp',
           mode: 'MovlXyz',
-          x: seg.points[i].x,
-          y: seg.points[i].y,
-          z: workZ,
+          x: pt.x,
+          y: pt.y,
+          z: zAt(pt.x, pt.y),
           r: 0,
           isRapid: false,
           segmentIndex: seg.index,
@@ -262,7 +268,7 @@ export function buildToolpath(opts: {
         mode: 'MovlXyz',
         x: lastPt.x,
         y: lastPt.y,
-        z: travelZ,
+        z: travelZ(lastPt.x, lastPt.y),
         r: 0,
         isRapid: true,
         segmentIndex: lastSeg.index,
