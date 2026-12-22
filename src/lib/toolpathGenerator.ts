@@ -1,0 +1,282 @@
+import type { JobCommand, LaserConfig, ToolType, ZCalibration } from '../types/dobot';
+import type {
+  Bounds2D,
+  HatchConfig,
+  Point2D,
+  Polyline,
+  RapidMove,
+  ToolpathStats,
+  Transform2D,
+  WorkspaceConfig,
+  WorldSegment,
+} from '../types/geometry';
+import { generateHatchFill } from './hatchFill';
+import { optimizePolylines } from './pathOptimizer';
+import { isSegmentInWorkspace } from './workspace';
+
+export function transformPolylinesToWorld(
+  polylines: Polyline[],
+  sourceBounds: Bounds2D,
+  transform: Transform2D,
+): Polyline[] {
+  const sx = transform.width / Math.max(0.001, sourceBounds.width);
+  const sy = transform.height / Math.max(0.001, sourceBounds.height);
+  const rad = (transform.angleDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+
+  return polylines.map((pl) => ({
+    ...pl,
+    points: pl.points.map((p) => {
+      const lx = (p.x - sourceBounds.cx) * sx;
+      const ly = (p.y - sourceBounds.cy) * sy;
+      return {
+        x: transform.x + lx * cos - ly * sin,
+        y: transform.y + lx * sin + ly * cos,
+      };
+    }),
+  }));
+}
+
+export interface BuiltToolpath {
+  segments: WorldSegment[];
+  rapids: RapidMove[];
+  stats: ToolpathStats;
+  commands: JobCommand[];
+}
+
+export function buildToolpath(opts: {
+  sourcePolylines: Polyline[];
+  sourceBounds: Bounds2D;
+  transform: Transform2D;
+  hatch: HatchConfig;
+  optimize: boolean;
+  workspace: WorkspaceConfig;
+  tool: ToolType;
+  zCal: ZCalibration;
+  laser: LaserConfig;
+  cutSpeedMmS: number;
+  startPos: Point2D;
+}): BuiltToolpath {
+  const baseWorld = transformPolylinesToWorld(
+    opts.sourcePolylines,
+    opts.sourceBounds,
+    opts.transform,
+  );
+  const hatchWorld = opts.hatch.enabled ? generateHatchFill(baseWorld, opts.hatch) : [];
+  const combined: Polyline[] = [
+    ...(opts.hatch.enabled && !opts.hatch.keepOutline ? [] : baseWorld),
+    ...hatchWorld,
+  ];
+  const ordered = opts.optimize ? optimizePolylines(combined, opts.startPos) : combined;
+
+  const segments: WorldSegment[] = [];
+  const rapids: RapidMove[] = [];
+  let cutLengthMm = 0;
+  let rapidLengthMm = 0;
+  let pointCount = 0;
+  let oobSegmentCount = 0;
+
+  let prevEnd: Point2D = opts.startPos;
+
+  ordered.forEach((pl, idx) => {
+    const pointOob: boolean[] = [];
+    let segOob = false;
+    for (let i = 0; i < pl.points.length - 1; i++) {
+      const a = pl.points[i];
+      const b = pl.points[i + 1];
+      cutLengthMm += Math.hypot(b.x - a.x, b.y - a.y);
+      const ok = isSegmentInWorkspace(a, b, opts.workspace);
+      pointOob.push(!ok);
+      if (!ok) segOob = true;
+    }
+    if (segOob) oobSegmentCount++;
+    pointCount += pl.points.length;
+
+    const startPt = pl.points[0];
+    if (Math.hypot(startPt.x - prevEnd.x, startPt.y - prevEnd.y) > 0.1) {
+      rapidLengthMm += Math.hypot(startPt.x - prevEnd.x, startPt.y - prevEnd.y);
+      rapids.push({
+        from: prevEnd,
+        to: startPt,
+        outOfBounds: !isSegmentInWorkspace(prevEnd, startPt, opts.workspace),
+      });
+    }
+    prevEnd = pl.points[pl.points.length - 1];
+
+    segments.push({
+      index: idx,
+      points: pl.points,
+      closed: pl.closed,
+      source: pl.source,
+      outOfBounds: segOob,
+      pointOob,
+    });
+  });
+
+  // Estimate execution time
+  const cutSpeed = Math.max(10, opts.cutSpeedMmS);
+  const rapidSpeed = Math.max(40, cutSpeed * 1.6);
+  const penLiftTime = opts.tool === 'pen' ? segments.length * 0.25 : 0;
+  const estimatedSeconds = cutLengthMm / cutSpeed + rapidLengthMm / rapidSpeed + penLiftTime;
+
+  // Generate Dobot queue commands
+  const commands: JobCommand[] = [];
+  const workZ = opts.zCal.workZ;
+  const liftZ = opts.zCal.workZ + Math.max(1, opts.zCal.penLiftZ);
+  const travelZ =
+    opts.tool === 'laser' && opts.laser.safeTravelZEnabled
+      ? opts.laser.safeTravelZ
+      : workZ;
+
+  const pushLaserOff = () => {
+    if (opts.laser.mode === 'pwm') {
+      commands.push({
+        kind: 'laserPwm',
+        pin: opts.laser.pwmPin,
+        frequency: opts.laser.pwmFrequency,
+        dutyCycle: 0,
+      });
+    } else {
+      commands.push({ kind: 'laserDigital', enableCtrl: true, on: false });
+    }
+  };
+
+  const pushLaserOn = () => {
+    if (opts.laser.mode === 'pwm') {
+      commands.push({
+        kind: 'laserPwm',
+        pin: opts.laser.pwmPin,
+        frequency: opts.laser.pwmFrequency,
+        dutyCycle: opts.laser.pwmDutyPercent,
+      });
+    } else {
+      commands.push({ kind: 'laserDigital', enableCtrl: true, on: true });
+    }
+  };
+
+  if (opts.tool === 'laser') {
+    pushLaserOff();
+    if (opts.laser.safeTravelZEnabled && segments.length > 0) {
+      const first = segments[0].points[0];
+      commands.push({
+        kind: 'movePtp',
+        mode: 'MovjXyz',
+        x: first.x,
+        y: first.y,
+        z: travelZ,
+        r: 0,
+        isRapid: true,
+        segmentIndex: 0,
+      });
+    }
+  }
+
+  for (const seg of segments) {
+    const first = seg.points[0];
+    if (opts.tool === 'pen') {
+      commands.push({
+        kind: 'movePtp',
+        mode: 'MovlXyz',
+        x: first.x,
+        y: first.y,
+        z: liftZ,
+        r: 0,
+        isRapid: true,
+        segmentIndex: seg.index,
+      });
+      commands.push({
+        kind: 'movePtp',
+        mode: 'MovlXyz',
+        x: first.x,
+        y: first.y,
+        z: workZ,
+        r: 0,
+        isRapid: false,
+        segmentIndex: seg.index,
+      });
+      for (let i = 1; i < seg.points.length; i++) {
+        commands.push({
+          kind: 'movePtp',
+          mode: 'MovlXyz',
+          x: seg.points[i].x,
+          y: seg.points[i].y,
+          z: workZ,
+          r: 0,
+          isRapid: false,
+          segmentIndex: seg.index,
+        });
+      }
+      const last = seg.points[seg.points.length - 1];
+      commands.push({
+        kind: 'movePtp',
+        mode: 'MovlXyz',
+        x: last.x,
+        y: last.y,
+        z: liftZ,
+        r: 0,
+        isRapid: true,
+        segmentIndex: seg.index,
+      });
+    } else {
+      // Laser (Vector) mode: strictly OFF during all rapid moves
+      pushLaserOff();
+      commands.push({
+        kind: 'movePtp',
+        mode: 'MovlXyz',
+        x: first.x,
+        y: first.y,
+        z: workZ,
+        r: 0,
+        isRapid: true,
+        segmentIndex: seg.index,
+      });
+      pushLaserOn();
+      for (let i = 1; i < seg.points.length; i++) {
+        commands.push({
+          kind: 'movePtp',
+          mode: 'MovlXyz',
+          x: seg.points[i].x,
+          y: seg.points[i].y,
+          z: workZ,
+          r: 0,
+          isRapid: false,
+          segmentIndex: seg.index,
+        });
+      }
+      pushLaserOff();
+    }
+  }
+
+  if (opts.tool === 'laser') {
+    pushLaserOff();
+    if (opts.laser.safeTravelZEnabled && segments.length > 0) {
+      const lastSeg = segments[segments.length - 1];
+      const lastPt = lastSeg.points[lastSeg.points.length - 1];
+      commands.push({
+        kind: 'movePtp',
+        mode: 'MovlXyz',
+        x: lastPt.x,
+        y: lastPt.y,
+        z: travelZ,
+        r: 0,
+        isRapid: true,
+        segmentIndex: lastSeg.index,
+      });
+    }
+  }
+
+  return {
+    segments,
+    rapids,
+    stats: {
+      segmentCount: segments.length,
+      pointCount,
+      cutLengthMm,
+      rapidLengthMm,
+      estimatedSeconds,
+      oobSegmentCount,
+    },
+    commands,
+  };
+}
