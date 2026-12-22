@@ -5,9 +5,15 @@ import { computeBounds } from './workspace';
 
 export type LoadedFont = opentype.Font;
 
-export async function loadCustomFontFile(file: File): Promise<LoadedFont> {
-  const buf = await file.arrayBuffer();
+export function parseFontBytes(buf: ArrayBuffer): LoadedFont {
   return opentype.parse(buf);
+}
+
+export async function loadCustomFontFile(file: File): Promise<{ font: LoadedFont; bytes: Uint8Array }> {
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const font = opentype.parse(buf);
+  return { font, bytes };
 }
 
 function generatePlotterText(cfg: TextVectorConfig): Polyline[] {

@@ -16,6 +16,7 @@ import type {
   LaserConfig,
   QueueStatusEvent,
   ToolType,
+  UserFontInfo,
 } from '../types/dobot';
 import type {
   HatchConfig,
@@ -47,7 +48,10 @@ interface RightPanelProps {
   onImageConfigChange: (next: ImageTraceConfig) => void;
   textConfig: TextVectorConfig;
   onTextConfigChange: (next: TextVectorConfig) => void;
-  customFontName: string | null;
+  savedFonts: UserFontInfo[];
+  activeFontFile: string | null;
+  onSelectSavedFont: (fileName: string) => void;
+  onDeleteSavedFont: (fileName: string) => void;
   onUploadFont: (file: File) => void;
   transform: Transform2D;
   onTransformChange: (next: Transform2D) => void;
@@ -92,7 +96,10 @@ export function RightPanel(props: RightPanelProps) {
     onImageConfigChange,
     textConfig,
     onTextConfigChange,
-    customFontName,
+    savedFonts,
+    activeFontFile,
+    onSelectSavedFont,
+    onDeleteSavedFont,
     onUploadFont,
     transform,
     onTransformChange,
@@ -426,7 +433,7 @@ export function RightPanel(props: RightPanelProps) {
             </div>
 
             {textConfig.style === 'custom' && (
-              <>
+              <div className="space-y-1">
                 <input
                   ref={fontInputRef}
                   type="file"
@@ -438,14 +445,38 @@ export function RightPanel(props: RightPanelProps) {
                     e.target.value = '';
                   }}
                 />
+                {savedFonts.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    <select
+                      value={activeFontFile ?? ''}
+                      onChange={(e) => e.target.value && onSelectSavedFont(e.target.value)}
+                      className="flex-1 min-w-0 h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono text-[10px] text-[#e5e7eb] focus:outline-none focus:border-[#f59e0b]"
+                    >
+                      {savedFonts.map((f) => (
+                        <option key={f.fileName} value={f.fileName}>
+                          {f.displayName}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!activeFontFile}
+                      onClick={() => activeFontFile && onDeleteSavedFont(activeFontFile)}
+                      className="h-[24px] w-[24px] shrink-0 flex items-center justify-center bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[3px] text-[#8b929e] hover:text-[#dc2626] disabled:opacity-35"
+                      title={t.deleteFont}
+                    >
+                      <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => fontInputRef.current?.click()}
                   className="w-full h-[24px] bg-[#1c1f24] hover:bg-[#252930] border border-[#363c46] rounded-[3px] text-[10px] text-[#f59e0b]"
                 >
-                  {customFontName ? customFontName : t.uploadFont}
+                  {t.uploadFont}
                 </button>
-              </>
+              </div>
             )}
 
             <div className="grid grid-cols-3 gap-1">
@@ -494,7 +525,7 @@ export function RightPanel(props: RightPanelProps) {
               onChange={(e) =>
                 onToleranceChange(Math.max(0.05, Math.min(2, parseFloat(e.target.value) || 0.25)))
               }
-              className="w-[46px] h-[22px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+              className="w-[54px] h-[22px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
             />
           </label>
         </div>

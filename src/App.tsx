@@ -15,7 +15,12 @@ import { getTranslations, type Language } from './lib/i18n';
 import { loadImageFile, traceImageToVectors, type LoadedImage } from './lib/imageToVectors';
 import { parseSvgToVectors } from './lib/svgParser';
 import { parseApiError, tauriApi } from './lib/tauriApi';
-import { buildTextVectorSource, loadCustomFontFile, type LoadedFont } from './lib/textToVectors';
+import {
+  buildTextVectorSource,
+  loadCustomFontFile,
+  parseFontBytes,
+  type LoadedFont,
+} from './lib/textToVectors';
 import { buildToolpath } from './lib/toolpathGenerator';
 import { DEFAULT_WORKSPACE } from './lib/workspace';
 import type {
@@ -25,6 +30,7 @@ import type {
   MotionParams,
   PortInfo,
   ToolType,
+  UserFontInfo,
   ZCalibration,
 } from './types/dobot';
 import type {
@@ -87,12 +93,39 @@ function loadSavedLang(): Language {
   return 'ru';
 }
 
+function loadSavedPaper(): PaperOverlayConfig {
+  try {
+    const raw = localStorage.getItem('dobot-forge:paper');
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PaperOverlayConfig>;
+      if (parsed && typeof parsed.preset === 'string') {
+        return {
+          ...INITIAL_PAPER,
+          ...parsed,
+          customPoints: Array.isArray(parsed.customPoints) ? parsed.customPoints : [],
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return INITIAL_PAPER;
+}
+
 export function App() {
   const [language, setLanguage] = useState<Language>(loadSavedLang);
   const [showDimensions, setShowDimensions] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workspace, setWorkspace] = useState<WorkspaceConfig>(DEFAULT_WORKSPACE);
-  const [paper, setPaper] = useState<PaperOverlayConfig>(INITIAL_PAPER);
+  const [paper, setPaper] = useState<PaperOverlayConfig>(loadSavedPaper);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('dobot-forge:paper', JSON.stringify(paper));
+    } catch {
+      // ignore
+    }
+  }, [paper]);
 
   const t = useMemo(() => getTranslations(language), [language]);
 
@@ -147,7 +180,46 @@ export function App() {
   const [imageConfig, setImageConfig] = useState<ImageTraceConfig>(INITIAL_IMAGE_CFG);
   const [textConfig, setTextConfig] = useState<TextVectorConfig>(INITIAL_TEXT_CFG);
   const [customFont, setCustomFont] = useState<LoadedFont | null>(null);
-  const [customFontName, setCustomFontName] = useState<string | null>(null);
+  const [savedFonts, setSavedFonts] = useState<UserFontInfo[]>([]);
+  const [activeFontFile, setActiveFontFile] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('dobot-forge:lastFont');
+    } catch {
+      return null;
+    }
+  });
+
+  const loadSavedFontByName = useCallback(async (fileName: string) => {
+    try {
+      const bytes = await tauriApi.readUserFont(fileName);
+      const font = parseFontBytes(new Uint8Array(bytes).buffer);
+      setCustomFont(font);
+      setActiveFontFile(fileName);
+      try {
+        localStorage.setItem('dobot-forge:lastFont', fileName);
+      } catch {
+        // ignore
+      }
+    } catch (e) {
+      setActiveError(parseApiError(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void tauriApi
+      .listUserFonts()
+      .then((list) => {
+        setSavedFonts(list);
+        if (list.length === 0) return;
+        const preferred =
+          activeFontFile && list.some((f) => f.fileName === activeFontFile)
+            ? activeFontFile
+            : list[0].fileName;
+        void loadSavedFontByName(preferred);
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [fileSource, setFileSource] = useState<ImportedVectorSource | null>(null);
   const [toleranceMm, setToleranceMm] = useState(0.25);
@@ -289,11 +361,41 @@ export function App() {
 
   const handleUploadFont = async (file: File) => {
     try {
-      const font = await loadCustomFontFile(file);
+      const { font, bytes } = await loadCustomFontFile(file);
+      const [saved, all] = await tauriApi.saveUserFont(file.name, Array.from(bytes));
+      setSavedFonts(all);
       setCustomFont(font);
-      setCustomFontName(file.name);
+      setActiveFontFile(saved.fileName);
       setTextConfig((prev) => ({ ...prev, style: 'custom' }));
+      try {
+        localStorage.setItem('dobot-forge:lastFont', saved.fileName);
+      } catch {
+        // ignore
+      }
       setActiveError(null);
+    } catch (e) {
+      setActiveError(parseApiError(e));
+    }
+  };
+
+  const handleDeleteSavedFont = async (fileName: string) => {
+    try {
+      const all = await tauriApi.deleteUserFont(fileName);
+      setSavedFonts(all);
+      if (activeFontFile === fileName) {
+        if (all.length > 0) {
+          void loadSavedFontByName(all[0].fileName);
+        } else {
+          setCustomFont(null);
+          setActiveFontFile(null);
+          setTextConfig((prev) => ({ ...prev, style: 'mono' }));
+          try {
+            localStorage.removeItem('dobot-forge:lastFont');
+          } catch {
+            // ignore
+          }
+        }
+      }
     } catch (e) {
       setActiveError(parseApiError(e));
     }
@@ -552,7 +654,10 @@ export function App() {
             onImageConfigChange={setImageConfig}
             textConfig={textConfig}
             onTextConfigChange={setTextConfig}
-            customFontName={customFontName}
+            savedFonts={savedFonts}
+            activeFontFile={activeFontFile}
+            onSelectSavedFont={(name) => void loadSavedFontByName(name)}
+            onDeleteSavedFont={(name) => void handleDeleteSavedFont(name)}
             onUploadFont={(f) => void handleUploadFont(f)}
             transform={transform}
             onTransformChange={setTransform}

@@ -1,9 +1,10 @@
 use std::time::Duration;
 
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::controller::{ConnectionStatus, DobotController};
 use crate::firmware::{check_avrdude, FirmwareEnvironment};
+use crate::fonts::{self, UserFontInfo};
 use crate::queue_worker::JobCommand;
 use crate::transport::{list_serial_ports, PortInfo};
 
@@ -224,4 +225,28 @@ pub async fn stop_job(controller: State<'_, DobotController>) -> Result<(), Stri
 #[tauri::command]
 pub fn get_firmware_env() -> FirmwareEnvironment {
     check_avrdude()
+}
+
+#[tauri::command]
+pub fn list_user_fonts(app: AppHandle) -> Result<Vec<UserFontInfo>, String> {
+    fonts::list_user_fonts(&app)
+}
+
+#[tauri::command]
+pub fn save_user_font(
+    app: AppHandle,
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<(UserFontInfo, Vec<UserFontInfo>), String> {
+    fonts::save_user_font(&app, file_name, bytes)
+}
+
+#[tauri::command]
+pub fn read_user_font(app: AppHandle, file_name: String) -> Result<Vec<u8>, String> {
+    fonts::read_user_font(&app, file_name)
+}
+
+#[tauri::command]
+pub fn delete_user_font(app: AppHandle, file_name: String) -> Result<Vec<UserFontInfo>, String> {
+    fonts::delete_user_font(&app, file_name)
 }

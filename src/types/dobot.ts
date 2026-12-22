@@ -91,6 +91,12 @@ export interface DiscoveredHex {
   source: string;
 }
 
+export interface UserFontInfo {
+  fileName: string;
+  displayName: string;
+  sizeBytes: number;
+}
+
 export interface FirmwareEnvironment {
   avrdudeFound: boolean;
   avrdudePath: string | null;

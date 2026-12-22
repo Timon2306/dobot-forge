@@ -3,6 +3,7 @@ pub mod commands;
 pub mod controller;
 pub mod error;
 pub mod firmware;
+pub mod fonts;
 pub mod mock_transport;
 pub mod protocol;
 pub mod queue_worker;
@@ -44,6 +45,10 @@ pub fn run() {
             commands::resume_job,
             commands::stop_job,
             commands::get_firmware_env,
+            commands::list_user_fonts,
+            commands::save_user_font,
+            commands::read_user_font,
+            commands::delete_user_font,
         ])
         .run(tauri::generate_context!())
         .expect("error while running dobot-forge");

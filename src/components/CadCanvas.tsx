@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Crosshair,
+  Eye,
+  EyeOff,
   Maximize2,
   MousePointerClick,
   RotateCcw,
@@ -694,7 +696,31 @@ export function CadCanvas(props: CadCanvasProps) {
         </div>
 
         {sheetBarOpen && (
-          <div className="bg-[#141619]/95 border border-[#363c46] rounded-[3px] p-1.5 flex flex-col gap-1.5 min-w-[230px]">
+          <div className="bg-[#141619]/95 border border-[#363c46] rounded-[3px] p-2 flex flex-col gap-1.5 min-w-[264px] z-20">
+            {/* Quick hide/show sheet toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                onPaperChange({
+                  ...paper,
+                  preset: paper.preset === 'none' ? 'a5' : 'none',
+                })
+              }
+              className="h-[23px] px-2 flex items-center justify-center gap-1.5 bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[2px] text-[10px] text-[#e5e7eb]"
+            >
+              {paper.preset === 'none' ? (
+                <>
+                  <Eye className="w-3 h-3 text-[#f59e0b]" strokeWidth={1.5} />
+                  {t.showSheet}
+                </>
+              ) : (
+                <>
+                  <EyeOff className="w-3 h-3 text-[#8b929e]" strokeWidth={1.5} />
+                  {t.hideSheet}
+                </>
+              )}
+            </button>
+
             {/* Quick rotate for preset sheets */}
             {paper.preset !== 'none' && paper.preset !== 'polygon' && (
               <div className="flex items-center justify-between gap-1">
