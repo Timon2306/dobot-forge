@@ -46,9 +46,41 @@ export interface HatchConfig {
 
 export interface ImportedVectorSource {
   fileName: string;
-  kind: 'svg' | 'gcode';
+  kind: 'svg' | 'gcode' | 'image' | 'text';
   polylines: Polyline[];
   bounds: Bounds2D;
+}
+
+export type PaperPresetId = 'none' | 'a4' | 'a5' | 'a6' | 'sq100' | 'custom';
+
+export interface PaperOverlayConfig {
+  preset: PaperPresetId;
+  orientation: 'landscape' | 'portrait';
+  widthMm: number;
+  heightMm: number;
+  centerX: number;
+  centerY: number;
+}
+
+export interface ImageTraceConfig {
+  mode: 'contours' | 'hatch';
+  threshold: number; // 0..255
+  contrast: number; // 0.5..2.5
+  invert: boolean;
+  resolutionPx: number; // max dimension for sampling grid
+  hatchSpacingMm: number;
+  hatchAngleDeg: number;
+}
+
+export type TextFontStyle = 'mono' | 'italic' | 'bold' | 'custom';
+
+export interface TextVectorConfig {
+  content: string;
+  style: TextFontStyle;
+  letterHeightMm: number;
+  letterSpacing: number; // multiplier around 0.25
+  lineSpacing: number; // multiplier around 1.45
+  align: 'left' | 'center' | 'right';
 }
 
 export interface WorldSegment {

@@ -25,14 +25,18 @@ export function transformPolylinesToWorld(
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
 
+  // Local shape coords: lx = left->right (width), ly = bottom->top (height).
+  // Dobot world coords when viewed top-down: +X = UP (away from base), -Y = RIGHT.
   return polylines.map((pl) => ({
     ...pl,
     points: pl.points.map((p) => {
       const lx = (p.x - sourceBounds.cx) * sx;
       const ly = (p.y - sourceBounds.cy) * sy;
+      const rx = lx * cos - ly * sin;
+      const ry = lx * sin + ly * cos;
       return {
-        x: transform.x + lx * cos - ly * sin,
-        y: transform.y + lx * sin + ly * cos,
+        x: transform.x + ry,
+        y: transform.y - rx,
       };
     }),
   }));

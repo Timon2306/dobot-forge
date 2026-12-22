@@ -8,14 +8,17 @@ import {
   Plug,
   RefreshCw,
   RotateCcw,
+  Settings,
   Terminal,
   Unplug,
 } from 'lucide-react';
+import type { Translator } from '../lib/i18n';
 import type { AlarmsSnapshot, ConnectionStatus, PortInfo } from '../types/dobot';
 
 export type ActiveTab = 'vector' | 'firmware';
 
 interface TopBarProps {
+  t: Translator;
   ports: PortInfo[];
   selectedPort: string;
   onSelectPort: (port: string) => void;
@@ -32,12 +35,14 @@ interface TopBarProps {
   onTabChange: (tab: ActiveTab) => void;
   consoleOpen: boolean;
   onToggleConsole: () => void;
+  onOpenSettings: () => void;
   onEStop: () => void;
   onClearEStop: () => void;
 }
 
 export function TopBar(props: TopBarProps) {
   const {
+    t,
     ports,
     selectedPort,
     onSelectPort,
@@ -54,6 +59,7 @@ export function TopBar(props: TopBarProps) {
     onTabChange,
     consoleOpen,
     onToggleConsole,
+    onOpenSettings,
     onEStop,
     onClearEStop,
   } = props;
@@ -69,7 +75,6 @@ export function TopBar(props: TopBarProps) {
             className={`w-2 h-2 rounded-full ${
               status.connected ? 'bg-[#16a34a]' : 'bg-[#4b5563]'
             }`}
-            title={status.connected ? 'Connected' : 'Disconnected'}
           />
           <span className="font-mono text-[11px] font-semibold tracking-wider text-[#e5e7eb]">
             dobot-forge
@@ -81,10 +86,10 @@ export function TopBar(props: TopBarProps) {
           onChange={(e) => onSelectPort(e.target.value)}
           disabled={status.connected || mockMode}
           aria-label="Serial port"
-          className="h-[26px] max-w-[200px] bg-[#1c1f24] border border-[#262a31] rounded-[3px] px-2 text-[11px] font-mono text-[#e5e7eb] disabled:opacity-45 focus:outline-none focus:border-[#f59e0b]"
+          className="h-[26px] max-w-[180px] bg-[#1c1f24] border border-[#262a31] rounded-[3px] px-2 text-[11px] font-mono text-[#e5e7eb] disabled:opacity-45 focus:outline-none focus:border-[#f59e0b]"
         >
           {ports.length === 0 ? (
-            <option value="">No ports found</option>
+            <option value="">{t.noPorts}</option>
           ) : (
             ports.map((p) => (
               <option key={p.path} value={p.path}>
@@ -99,7 +104,7 @@ export function TopBar(props: TopBarProps) {
           type="button"
           onClick={onRefreshPorts}
           disabled={status.connected}
-          title="Refresh serial ports"
+          title={t.refreshPorts}
           className="h-[26px] w-[26px] flex items-center justify-center bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[3px] text-[#e5e7eb] disabled:opacity-40"
         >
           <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -126,7 +131,7 @@ export function TopBar(props: TopBarProps) {
             className="h-[26px] px-2.5 flex items-center gap-1.5 bg-[#1c1f24] hover:bg-[#252930] border border-[#363c46] rounded-[3px] text-[11px] font-medium text-[#e5e7eb] disabled:opacity-40"
           >
             <Plug className="w-3.5 h-3.5" strokeWidth={1.5} />
-            Connect
+            {t.connect}
           </button>
         ) : (
           <button
@@ -135,11 +140,11 @@ export function TopBar(props: TopBarProps) {
             className="h-[26px] px-2.5 flex items-center gap-1.5 bg-[#1c1f24] hover:bg-[#252930] border border-[#16a34a]/70 rounded-[3px] text-[11px] font-medium text-[#16a34a]"
           >
             <Unplug className="w-3.5 h-3.5" strokeWidth={1.5} />
-            {status.isMock ? 'MOCK ON' : 'Disconnect'}
+            {status.isMock ? t.mockOn : t.disconnect}
           </button>
         )}
 
-        <div className="h-4 w-px bg-[#262a31] mx-1" />
+        <div className="h-4 w-px bg-[#262a31] mx-0.5" />
 
         <button
           type="button"
@@ -149,7 +154,7 @@ export function TopBar(props: TopBarProps) {
           title="SetHOMECmd (ID 31)"
         >
           <Home className="w-3.5 h-3.5" strokeWidth={1.5} />
-          Home
+          {t.home}
         </button>
 
         <div className="relative">
@@ -168,7 +173,7 @@ export function TopBar(props: TopBarProps) {
             title="Get/Clear Alarms (ID 20/21)"
           >
             <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span>Alarms</span>
+            <span>{t.alarms}</span>
             {alarms.active.length > 0 && (
               <span className="font-mono tabular-nums px-1 bg-[#dc2626] text-white rounded-[2px] text-[10px]">
                 {alarms.active.length}
@@ -179,7 +184,7 @@ export function TopBar(props: TopBarProps) {
           {alarmPopover && alarms.active.length > 0 && (
             <div className="absolute left-0 top-[30px] z-50 w-[280px] bg-[#141619] border border-[#363c46] rounded-[3px] p-2">
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-[11px] font-medium text-[#e5e7eb]">Active Alarms</span>
+                <span className="text-[11px] font-medium text-[#e5e7eb]">{t.activeAlarms}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -188,7 +193,7 @@ export function TopBar(props: TopBarProps) {
                   }}
                   className="px-2 py-0.5 bg-[#dc2626] text-white text-[10px] rounded-[2px]"
                 >
-                  Clear All
+                  {t.clearAll}
                 </button>
               </div>
               <ul className="space-y-1 max-h-[140px] overflow-y-auto mb-1.5">
@@ -219,7 +224,7 @@ export function TopBar(props: TopBarProps) {
           }`}
         >
           <Layers className="w-3.5 h-3.5" strokeWidth={1.5} />
-          Vector Studio
+          {t.tabVector}
         </button>
         <button
           type="button"
@@ -231,11 +236,11 @@ export function TopBar(props: TopBarProps) {
           }`}
         >
           <Cpu className="w-3.5 h-3.5" strokeWidth={1.5} />
-          Firmware / 3D
+          {t.tabFirmware}
         </button>
       </nav>
 
-      {/* Right: Console & E-STOP */}
+      {/* Right: Console, Settings & E-STOP */}
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
@@ -247,7 +252,16 @@ export function TopBar(props: TopBarProps) {
           }`}
         >
           <Terminal className="w-3.5 h-3.5" strokeWidth={1.5} />
-          Console
+          {t.console}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          title={t.settings}
+          className="h-[26px] w-[26px] flex items-center justify-center bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[3px] text-[#8b929e] hover:text-[#e5e7eb]"
+        >
+          <Settings className="w-3.5 h-3.5" strokeWidth={1.5} />
         </button>
 
         {status.estopped && (
@@ -257,7 +271,7 @@ export function TopBar(props: TopBarProps) {
             className="h-[26px] px-2 flex items-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#f59e0b] rounded-[3px] text-[11px] font-medium text-[#f59e0b]"
           >
             <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
-            Reset E-STOP
+            {t.resetEstop}
           </button>
         )}
 

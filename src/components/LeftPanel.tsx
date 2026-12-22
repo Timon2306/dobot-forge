@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Crosshair,
   Flame,
   Hand,
@@ -7,14 +11,12 @@ import {
   PenTool,
   RotateCcw,
   RotateCw,
-  ArrowUp,
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
 } from 'lucide-react';
+import type { Translator } from '../lib/i18n';
 import type { LaserConfig, MotionParams, Pose, ToolType, ZCalibration } from '../types/dobot';
 
 interface LeftPanelProps {
+  t: Translator;
   connected: boolean;
   estopped: boolean;
   pose: Pose;
@@ -38,6 +40,7 @@ const STEP_OPTIONS = [0.5, 1, 5, 10];
 
 export function LeftPanel(props: LeftPanelProps) {
   const {
+    t,
     connected,
     estopped,
     pose,
@@ -65,7 +68,6 @@ export function LeftPanel(props: LeftPanelProps) {
 
   const disabled = !connected || estopped;
 
-  // Guarantee continuous JOG stops on window blur / visibility change
   useEffect(() => {
     const stopIfActive = () => {
       if (activeJogCmd !== 0) {
@@ -117,14 +119,14 @@ export function LeftPanel(props: LeftPanelProps) {
   };
 
   return (
-    <aside className="w-[280px] shrink-0 bg-[#141619] border-r border-[#262a31] flex flex-col overflow-y-auto select-none">
+    <aside className="w-[272px] shrink-0 bg-[#141619] border-r border-[#262a31] flex flex-col overflow-y-auto select-none">
       {/* DRO */}
       <section className="p-2.5 border-b border-[#262a31]">
         <div className="flex items-center justify-between mb-1.5">
           <h2 className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e]">
-            DRO Coordinates
+            {t.droTitle}
           </h2>
-          <span className="font-mono text-[10px] text-[#8b929e]">mm / deg</span>
+          <span className="font-mono text-[10px] text-[#8b929e]">mm / °</span>
         </div>
 
         <div className="grid grid-cols-2 gap-1 mb-1.5">
@@ -170,7 +172,7 @@ export function LeftPanel(props: LeftPanelProps) {
       <section className="p-2.5 border-b border-[#262a31]">
         <div className="flex items-center justify-between mb-1.5">
           <h2 className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e]">
-            Jog Control
+            {t.jogTitle}
           </h2>
           <div className="flex border border-[#262a31] rounded-[3px] overflow-hidden">
             <button
@@ -182,7 +184,7 @@ export function LeftPanel(props: LeftPanelProps) {
                   : 'bg-[#1c1f24] text-[#8b929e]'
               }`}
             >
-              Step
+              {t.step}
             </button>
             <button
               type="button"
@@ -193,7 +195,7 @@ export function LeftPanel(props: LeftPanelProps) {
                   : 'bg-[#1c1f24] text-[#8b929e]'
               }`}
             >
-              Hold
+              {t.hold}
             </button>
           </div>
         </div>
@@ -217,8 +219,7 @@ export function LeftPanel(props: LeftPanelProps) {
           </div>
         )}
 
-        {/* XY Pad + Z column */}
-        <div className="grid grid-cols-4 gap-1 mb-1">
+        <div className="grid grid-cols-4 gap-1">
           <div />
           <button
             type="button"
@@ -229,7 +230,6 @@ export function LeftPanel(props: LeftPanelProps) {
                 ? 'bg-[#f59e0b]/25 border-[#f59e0b] text-[#f59e0b]'
                 : 'bg-[#1c1f24] hover:bg-[#252930] border-[#262a31] text-[#e5e7eb]'
             }`}
-            title="X+ (Forward)"
           >
             <ArrowUp className="w-3 h-3" strokeWidth={1.5} />
             X+
@@ -244,7 +244,6 @@ export function LeftPanel(props: LeftPanelProps) {
                 ? 'bg-[#f59e0b]/25 border-[#f59e0b] text-[#f59e0b]'
                 : 'bg-[#1c1f24] hover:bg-[#252930] border-[#262a31] text-[#e5e7eb]'
             }`}
-            title="Z+ (Up)"
           >
             <ArrowUp className="w-3 h-3" strokeWidth={1.5} />
             Z+
@@ -259,7 +258,6 @@ export function LeftPanel(props: LeftPanelProps) {
                 ? 'bg-[#f59e0b]/25 border-[#f59e0b] text-[#f59e0b]'
                 : 'bg-[#1c1f24] hover:bg-[#252930] border-[#262a31] text-[#e5e7eb]'
             }`}
-            title="Y+ (Left)"
           >
             <ArrowLeft className="w-3 h-3" strokeWidth={1.5} />
             Y+
@@ -276,7 +274,6 @@ export function LeftPanel(props: LeftPanelProps) {
                 ? 'bg-[#f59e0b]/25 border-[#f59e0b] text-[#f59e0b]'
                 : 'bg-[#1c1f24] hover:bg-[#252930] border-[#262a31] text-[#e5e7eb]'
             }`}
-            title="Y- (Right)"
           >
             Y-
             <ArrowRight className="w-3 h-3" strokeWidth={1.5} />
@@ -290,7 +287,6 @@ export function LeftPanel(props: LeftPanelProps) {
                 ? 'bg-[#f59e0b]/25 border-[#f59e0b] text-[#f59e0b]'
                 : 'bg-[#1c1f24] hover:bg-[#252930] border-[#262a31] text-[#e5e7eb]'
             }`}
-            title="Z- (Down)"
           >
             <ArrowDown className="w-3 h-3" strokeWidth={1.5} />
             Z-
@@ -305,7 +301,6 @@ export function LeftPanel(props: LeftPanelProps) {
                 ? 'bg-[#f59e0b]/25 border-[#f59e0b] text-[#f59e0b]'
                 : 'bg-[#1c1f24] hover:bg-[#252930] border-[#262a31] text-[#e5e7eb]'
             }`}
-            title="R+ (CCW)"
           >
             <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
             R+
@@ -319,7 +314,6 @@ export function LeftPanel(props: LeftPanelProps) {
                 ? 'bg-[#f59e0b]/25 border-[#f59e0b] text-[#f59e0b]'
                 : 'bg-[#1c1f24] hover:bg-[#252930] border-[#262a31] text-[#e5e7eb]'
             }`}
-            title="X- (Back)"
           >
             <ArrowDown className="w-3 h-3" strokeWidth={1.5} />
             X-
@@ -333,7 +327,6 @@ export function LeftPanel(props: LeftPanelProps) {
                 ? 'bg-[#f59e0b]/25 border-[#f59e0b] text-[#f59e0b]'
                 : 'bg-[#1c1f24] hover:bg-[#252930] border-[#262a31] text-[#e5e7eb]'
             }`}
-            title="R- (CW)"
           >
             R-
             <RotateCw className="w-3 h-3" strokeWidth={1.5} />
@@ -345,14 +338,14 @@ export function LeftPanel(props: LeftPanelProps) {
       {/* End-Effector Tool */}
       <section className="p-2.5 border-b border-[#262a31]">
         <h2 className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e] mb-1.5">
-          End-Effector Tool
+          {t.toolTitle}
         </h2>
         <div className="grid grid-cols-2 gap-1">
           {[
-            { id: 'pen' as ToolType, label: 'Pen', icon: PenTool },
-            { id: 'laser' as ToolType, label: 'Laser (Vec)', icon: Flame },
-            { id: 'suction' as ToolType, label: 'Suction', icon: Magnet },
-            { id: 'gripper' as ToolType, label: 'Gripper', icon: Hand },
+            { id: 'pen' as ToolType, label: t.toolPen, icon: PenTool },
+            { id: 'laser' as ToolType, label: t.toolLaser, icon: Flame },
+            { id: 'suction' as ToolType, label: t.toolSuction, icon: Magnet },
+            { id: 'gripper' as ToolType, label: t.toolGripper, icon: Hand },
           ].map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -385,7 +378,7 @@ export function LeftPanel(props: LeftPanelProps) {
                 : 'bg-[#1c1f24] text-[#e5e7eb] border-[#262a31]'
             }`}
           >
-            Suction Cup: {suctionOn ? 'ON' : 'OFF'}
+            {t.suctionLabel}: {suctionOn ? t.on : t.off}
           </button>
         )}
 
@@ -404,7 +397,7 @@ export function LeftPanel(props: LeftPanelProps) {
                 : 'bg-[#1c1f24] text-[#e5e7eb] border-[#262a31]'
             }`}
           >
-            Gripper: {gripperOn ? 'CLOSED' : 'OPEN'}
+            {t.gripperLabel}: {gripperOn ? t.closed : t.open}
           </button>
         )}
       </section>
@@ -412,11 +405,11 @@ export function LeftPanel(props: LeftPanelProps) {
       {/* Z Calibration */}
       <section className="p-2.5 border-b border-[#262a31]">
         <h2 className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e] mb-1.5">
-          Z Calibration
+          {t.zCalTitle}
         </h2>
         <div className="grid grid-cols-2 gap-1.5 mb-1.5">
           <label className="flex flex-col gap-0.5">
-            <span className="text-[10px] text-[#8b929e]">Work Z (mm)</span>
+            <span className="text-[10px] text-[#8b929e]">{t.workZ}</span>
             <input
               type="number"
               step="0.5"
@@ -426,7 +419,7 @@ export function LeftPanel(props: LeftPanelProps) {
             />
           </label>
           <label className="flex flex-col gap-0.5">
-            <span className="text-[10px] text-[#8b929e]">Pen Lift (mm)</span>
+            <span className="text-[10px] text-[#8b929e]">{t.penLift}</span>
             <input
               type="number"
               step="0.5"
@@ -448,17 +441,16 @@ export function LeftPanel(props: LeftPanelProps) {
             className="h-[26px] px-2 flex items-center justify-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[3px] text-[11px] text-[#e5e7eb] disabled:opacity-40"
           >
             <Crosshair className="w-3 h-3" strokeWidth={1.5} />
-            Set Work Z
+            {t.setWorkZ}
           </button>
           <button
             type="button"
             disabled={disabled}
             onClick={onPulseLaser}
             className="h-[26px] px-2 flex items-center justify-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#f59e0b]/60 rounded-[3px] text-[11px] text-[#f59e0b] disabled:opacity-40"
-            title={`Emit ${laserConfig.pulseDurationMs}ms focus pulse`}
           >
             <Flame className="w-3 h-3" strokeWidth={1.5} />
-            Pulse ({laserConfig.pulseDurationMs}ms)
+            {t.pulse} {laserConfig.pulseDurationMs}ms
           </button>
         </div>
       </section>
@@ -467,7 +459,7 @@ export function LeftPanel(props: LeftPanelProps) {
       <section className="p-2.5 space-y-2">
         <div className="flex items-center justify-between">
           <h2 className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e]">
-            Speed & Accel
+            {t.speedTitle}
           </h2>
           <button
             type="button"
@@ -475,13 +467,13 @@ export function LeftPanel(props: LeftPanelProps) {
             onClick={() => onApplyMotion(motion)}
             className="px-2 py-0.5 bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[2px] text-[10px] text-[#f59e0b] disabled:opacity-40"
           >
-            Apply
+            {t.apply}
           </button>
         </div>
 
         <label className="block">
           <div className="flex justify-between text-[10px] mb-1">
-            <span className="text-[#8b929e]">Velocity Ratio</span>
+            <span className="text-[#8b929e]">{t.velRatio}</span>
             <span className="font-mono tabular-nums text-[#e5e7eb]">{motion.velocityRatio}%</span>
           </div>
           <input
@@ -489,10 +481,7 @@ export function LeftPanel(props: LeftPanelProps) {
             min="1"
             max="100"
             value={motion.velocityRatio}
-            onChange={(e) => {
-              const next = { ...motion, velocityRatio: Number(e.target.value) };
-              onMotionChange(next);
-            }}
+            onChange={(e) => onMotionChange({ ...motion, velocityRatio: Number(e.target.value) })}
             onPointerUp={() => connected && !estopped && onApplyMotion(motion)}
             className="w-full"
           />
@@ -500,7 +489,7 @@ export function LeftPanel(props: LeftPanelProps) {
 
         <label className="block">
           <div className="flex justify-between text-[10px] mb-1">
-            <span className="text-[#8b929e]">Acceleration Ratio</span>
+            <span className="text-[#8b929e]">{t.accRatio}</span>
             <span className="font-mono tabular-nums text-[#e5e7eb]">
               {motion.accelerationRatio}%
             </span>
@@ -510,10 +499,9 @@ export function LeftPanel(props: LeftPanelProps) {
             min="1"
             max="100"
             value={motion.accelerationRatio}
-            onChange={(e) => {
-              const next = { ...motion, accelerationRatio: Number(e.target.value) };
-              onMotionChange(next);
-            }}
+            onChange={(e) =>
+              onMotionChange({ ...motion, accelerationRatio: Number(e.target.value) })
+            }
             onPointerUp={() => connected && !estopped && onApplyMotion(motion)}
             className="w-full"
           />
@@ -521,7 +509,7 @@ export function LeftPanel(props: LeftPanelProps) {
 
         <div className="grid grid-cols-2 gap-1.5">
           <label className="flex flex-col gap-0.5">
-            <span className="text-[10px] text-[#8b929e]">XYZ Vel (mm/s)</span>
+            <span className="text-[10px] text-[#8b929e]">{t.xyzVel}</span>
             <input
               type="number"
               min="5"
@@ -530,11 +518,11 @@ export function LeftPanel(props: LeftPanelProps) {
               onChange={(e) =>
                 onMotionChange({ ...motion, xyzVel: Math.max(5, Number(e.target.value) || 50) })
               }
-              className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb] focus:outline-none focus:border-[#f59e0b]"
+              className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
             />
           </label>
           <label className="flex flex-col gap-0.5">
-            <span className="text-[10px] text-[#8b929e]">XYZ Acc (mm/s²)</span>
+            <span className="text-[10px] text-[#8b929e]">{t.xyzAcc}</span>
             <input
               type="number"
               min="10"
@@ -543,7 +531,7 @@ export function LeftPanel(props: LeftPanelProps) {
               onChange={(e) =>
                 onMotionChange({ ...motion, xyzAcc: Math.max(10, Number(e.target.value) || 100) })
               }
-              className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb] focus:outline-none focus:border-[#f59e0b]"
+              className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
             />
           </label>
         </div>

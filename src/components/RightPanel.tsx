@@ -7,8 +7,10 @@ import {
   Square,
   Target,
   Trash2,
+  Type,
   Unlock,
 } from 'lucide-react';
+import type { Translator } from '../lib/i18n';
 import type {
   JobProgressEvent,
   LaserConfig,
@@ -17,15 +19,23 @@ import type {
 } from '../types/dobot';
 import type {
   HatchConfig,
+  ImageTraceConfig,
   ImportedVectorSource,
+  TextFontStyle,
+  TextVectorConfig,
   ToolpathStats,
   Transform2D,
 } from '../types/geometry';
 
+export type SourceMode = 'file' | 'text';
+
 interface RightPanelProps {
+  t: Translator;
   connected: boolean;
   estopped: boolean;
   tool: ToolType;
+  sourceMode: SourceMode;
+  onSourceModeChange: (mode: SourceMode) => void;
   source: ImportedVectorSource | null;
   onImportFile: (file: File) => void;
   onClearSource: () => void;
@@ -33,6 +43,12 @@ interface RightPanelProps {
   onToleranceChange: (v: number) => void;
   optimizePath: boolean;
   onOptimizeChange: (v: boolean) => void;
+  imageConfig: ImageTraceConfig;
+  onImageConfigChange: (next: ImageTraceConfig) => void;
+  textConfig: TextVectorConfig;
+  onTextConfigChange: (next: TextVectorConfig) => void;
+  customFontName: string | null;
+  onUploadFont: (file: File) => void;
   transform: Transform2D;
   onTransformChange: (next: Transform2D) => void;
   onCenterTransform: () => void;
@@ -59,9 +75,12 @@ function formatDuration(sec: number): string {
 
 export function RightPanel(props: RightPanelProps) {
   const {
+    t,
     connected,
     estopped,
     tool,
+    sourceMode,
+    onSourceModeChange,
     source,
     onImportFile,
     onClearSource,
@@ -69,6 +88,12 @@ export function RightPanel(props: RightPanelProps) {
     onToleranceChange,
     optimizePath,
     onOptimizeChange,
+    imageConfig,
+    onImageConfigChange,
+    textConfig,
+    onTextConfigChange,
+    customFontName,
+    onUploadFont,
     transform,
     onTransformChange,
     onCenterTransform,
@@ -86,6 +111,7 @@ export function RightPanel(props: RightPanelProps) {
   } = props;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const fontInputRef = useRef<HTMLInputElement>(null);
 
   const isRunning = queueStatus.jobState === 'running';
   const isPaused = queueStatus.jobState === 'paused';
@@ -125,58 +151,318 @@ export function RightPanel(props: RightPanelProps) {
   };
 
   return (
-    <aside className="w-[300px] shrink-0 bg-[#141619] border-l border-[#262a31] flex flex-col overflow-y-auto select-none">
-      {/* Vector Source */}
-      <section className="p-2.5 border-b border-[#262a31]">
-        <div className="flex items-center justify-between mb-1.5">
-          <h2 className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e]">
-            Vector Source
-          </h2>
+    <aside className="w-[310px] shrink-0 bg-[#141619] border-l border-[#262a31] flex flex-col overflow-y-auto select-none">
+      {/* Source Mode Switcher: File | Text */}
+      <section className="p-2.5 border-b border-[#262a31] space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex-1 grid grid-cols-2 border border-[#262a31] rounded-[3px] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => onSourceModeChange('file')}
+              className={`h-[26px] flex items-center justify-center gap-1 text-[11px] font-medium ${
+                sourceMode === 'file'
+                  ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
+                  : 'bg-[#1c1f24] text-[#8b929e] hover:text-[#e5e7eb]'
+              }`}
+            >
+              <FileUp className="w-3 h-3" strokeWidth={1.5} />
+              {t.sourceFileTab}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSourceModeChange('text')}
+              className={`h-[26px] flex items-center justify-center gap-1 text-[11px] font-medium border-l border-[#262a31] ${
+                sourceMode === 'text'
+                  ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
+                  : 'bg-[#1c1f24] text-[#8b929e] hover:text-[#e5e7eb]'
+              }`}
+            >
+              <Type className="w-3 h-3" strokeWidth={1.5} />
+              {t.sourceTextTab}
+            </button>
+          </div>
           {source && (
             <button
               type="button"
               onClick={onClearSource}
-              className="text-[#8b929e] hover:text-[#dc2626]"
-              title="Clear loaded file"
+              className="p-1 text-[#8b929e] hover:text-[#dc2626]"
+              title={t.clearFile}
             >
               <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
             </button>
           )}
         </div>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".svg,.gcode,.nc,.gc,.ngc"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) onImportFile(f);
-            e.target.value = '';
-          }}
-        />
+        {sourceMode === 'file' ? (
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".svg,.gcode,.nc,.gc,.ngc,.png,.jpg,.jpeg,.bmp,.webp"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onImportFile(f);
+                e.target.value = '';
+              }}
+            />
 
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="w-full h-[28px] flex items-center justify-center gap-1.5 bg-[#1c1f24] hover:bg-[#252930] border border-[#363c46] rounded-[3px] text-[11px] font-medium text-[#e5e7eb] mb-1.5"
-        >
-          <FileUp className="w-3.5 h-3.5" strokeWidth={1.5} />
-          Import SVG / G-code
-        </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full h-[28px] flex items-center justify-center gap-1.5 bg-[#1c1f24] hover:bg-[#252930] border border-[#363c46] rounded-[3px] text-[11px] font-medium text-[#e5e7eb]"
+            >
+              <FileUp className="w-3.5 h-3.5" strokeWidth={1.5} />
+              {t.importBtn}
+            </button>
 
-        {source && (
-          <div className="bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-2 py-1 mb-1.5 flex items-center justify-between gap-2">
-            <span className="font-mono text-[11px] text-[#e5e7eb] truncate">
-              {source.fileName}
-            </span>
-            <span className="font-mono text-[10px] text-[#f59e0b] uppercase shrink-0">
-              {source.kind}
-            </span>
+            {source && source.kind !== 'text' && (
+              <div className="bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-2 py-1 flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] text-[#e5e7eb] truncate">
+                  {source.fileName}
+                </span>
+                <span className="font-mono text-[10px] text-[#f59e0b] uppercase shrink-0">
+                  {source.kind}
+                </span>
+              </div>
+            )}
+
+            {/* Raster image tracing options (PNG / JPG / BMP / WebP) */}
+            {source?.kind === 'image' && (
+              <div className="space-y-1.5 border-t border-[#262a31] pt-2">
+                <div className="grid grid-cols-2 border border-[#262a31] rounded-[3px] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => onImageConfigChange({ ...imageConfig, mode: 'contours' })}
+                    className={`h-[24px] text-[10px] font-medium ${
+                      imageConfig.mode === 'contours'
+                        ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
+                        : 'bg-[#1c1f24] text-[#8b929e]'
+                    }`}
+                  >
+                    {t.imgContours}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onImageConfigChange({ ...imageConfig, mode: 'hatch' })}
+                    className={`h-[24px] text-[10px] font-medium border-l border-[#262a31] ${
+                      imageConfig.mode === 'hatch'
+                        ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
+                        : 'bg-[#1c1f24] text-[#8b929e]'
+                    }`}
+                  >
+                    {t.imgHatch}
+                  </button>
+                </div>
+
+                <label className="block">
+                  <div className="flex justify-between text-[10px]">
+                    <span className="text-[#8b929e]">{t.imgThreshold}</span>
+                    <span className="font-mono tabular-nums text-[#e5e7eb]">
+                      {imageConfig.threshold}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="20"
+                    max="235"
+                    value={imageConfig.threshold}
+                    onChange={(e) =>
+                      onImageConfigChange({ ...imageConfig, threshold: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </label>
+
+                <label className="block">
+                  <div className="flex justify-between text-[10px]">
+                    <span className="text-[#8b929e]">{t.imgContrast}</span>
+                    <span className="font-mono tabular-nums text-[#e5e7eb]">
+                      {imageConfig.contrast.toFixed(1)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.5"
+                    max="2.5"
+                    step="0.1"
+                    value={imageConfig.contrast}
+                    onChange={(e) =>
+                      onImageConfigChange({ ...imageConfig, contrast: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-[#8b929e]">{t.imgDetail} (px)</span>
+                    <input
+                      type="number"
+                      min="48"
+                      max="280"
+                      step="16"
+                      value={imageConfig.resolutionPx}
+                      onChange={(e) =>
+                        onImageConfigChange({
+                          ...imageConfig,
+                          resolutionPx: Math.max(48, Math.min(280, Number(e.target.value) || 140)),
+                        })
+                      }
+                      className="h-[22px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[11px] text-[#8b929e] pt-3.5">
+                    <input
+                      type="checkbox"
+                      checked={imageConfig.invert}
+                      onChange={(e) =>
+                        onImageConfigChange({ ...imageConfig, invert: e.target.checked })
+                      }
+                      className="accent-[#f59e0b]"
+                    />
+                    {t.imgInvert}
+                  </label>
+                </div>
+
+                {imageConfig.mode === 'hatch' && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-[#8b929e]">{t.imgSpacing}</span>
+                      <input
+                        type="number"
+                        step="0.2"
+                        min="0.4"
+                        max="5"
+                        value={imageConfig.hatchSpacingMm}
+                        onChange={(e) =>
+                          onImageConfigChange({
+                            ...imageConfig,
+                            hatchSpacingMm: Math.max(0.4, parseFloat(e.target.value) || 1.2),
+                          })
+                        }
+                        className="h-[22px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-[#8b929e]">{t.imgAngle}</span>
+                      <input
+                        type="number"
+                        step="15"
+                        value={imageConfig.hatchAngleDeg}
+                        onChange={(e) =>
+                          onImageConfigChange({
+                            ...imageConfig,
+                            hatchAngleDeg: parseFloat(e.target.value) || 0,
+                          })
+                        }
+                        className="h-[22px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        ) : (
+          /* Vector Text tab (Russian + English + custom TTF/OTF) */
+          <div className="space-y-1.5">
+            <textarea
+              rows={3}
+              value={textConfig.content}
+              placeholder={t.textPlaceholder}
+              onChange={(e) => onTextConfigChange({ ...textConfig, content: e.target.value })}
+              className="w-full bg-[#0d0e10] border border-[#262a31] rounded-[3px] p-1.5 font-mono text-[12px] text-[#e5e7eb] resize-y focus:outline-none focus:border-[#f59e0b]"
+            />
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="flex flex-col gap-0.5">
+                <span className="text-[10px] text-[#8b929e]">{t.fontStyle}</span>
+                <select
+                  value={textConfig.style}
+                  onChange={(e) =>
+                    onTextConfigChange({
+                      ...textConfig,
+                      style: e.target.value as TextFontStyle,
+                    })
+                  }
+                  className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 text-[11px] text-[#e5e7eb] focus:outline-none focus:border-[#f59e0b]"
+                >
+                  <option value="mono">{t.fontMono}</option>
+                  <option value="italic">{t.fontItalic}</option>
+                  <option value="bold">{t.fontBold}</option>
+                  <option value="custom">{t.fontCustom}</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-0.5">
+                <span className="text-[10px] text-[#8b929e]">{t.letterHeight}</span>
+                <input
+                  type="number"
+                  min="2"
+                  max="120"
+                  step="1"
+                  value={textConfig.letterHeightMm}
+                  onChange={(e) =>
+                    onTextConfigChange({
+                      ...textConfig,
+                      letterHeightMm: Math.max(2, Number(e.target.value) || 12),
+                    })
+                  }
+                  className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+                />
+              </label>
+            </div>
+
+            {textConfig.style === 'custom' && (
+              <>
+                <input
+                  ref={fontInputRef}
+                  type="file"
+                  accept=".ttf,.otf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onUploadFont(f);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fontInputRef.current?.click()}
+                  className="w-full h-[24px] bg-[#1c1f24] hover:bg-[#252930] border border-[#363c46] rounded-[3px] text-[10px] text-[#f59e0b]"
+                >
+                  {customFontName ? customFontName : t.uploadFont}
+                </button>
+              </>
+            )}
+
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  ['left', t.alignLeft],
+                  ['center', t.alignCenter],
+                  ['right', t.alignRight],
+                ] as const
+              ).map(([align, label]) => (
+                <button
+                  key={align}
+                  type="button"
+                  onClick={() => onTextConfigChange({ ...textConfig, align })}
+                  className={`h-[22px] text-[10px] border rounded-[2px] ${
+                    textConfig.align === align
+                      ? 'bg-[#f59e0b]/15 border-[#f59e0b] text-[#f59e0b]'
+                      : 'bg-[#1c1f24] border-[#262a31] text-[#8b929e]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 pt-0.5">
           <label className="flex items-center gap-1.5 text-[11px] text-[#8b929e]">
             <input
               type="checkbox"
@@ -184,10 +470,10 @@ export function RightPanel(props: RightPanelProps) {
               onChange={(e) => onOptimizeChange(e.target.checked)}
               className="accent-[#f59e0b]"
             />
-            Optimize order
+            {t.optimizeOrder}
           </label>
           <label className="flex items-center gap-1 text-[10px] text-[#8b929e]">
-            Tol
+            {t.tolLabel}
             <input
               type="number"
               step="0.05"
@@ -197,9 +483,8 @@ export function RightPanel(props: RightPanelProps) {
               onChange={(e) =>
                 onToleranceChange(Math.max(0.05, Math.min(2, parseFloat(e.target.value) || 0.25)))
               }
-              className="w-[52px] h-[22px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+              className="w-[46px] h-[22px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
             />
-            mm
           </label>
         </div>
       </section>
@@ -208,7 +493,7 @@ export function RightPanel(props: RightPanelProps) {
       <section className="p-2.5 border-b border-[#262a31]">
         <div className="flex items-center justify-between mb-1.5">
           <h2 className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e]">
-            Transform (mm / deg)
+            {t.transformTitle}
           </h2>
           <div className="flex items-center gap-1">
             <button
@@ -217,7 +502,7 @@ export function RightPanel(props: RightPanelProps) {
                 onTransformChange({ ...transform, lockAspect: !transform.lockAspect })
               }
               className="p-1 bg-[#1c1f24] border border-[#262a31] rounded-[2px] text-[#8b929e] hover:text-[#e5e7eb]"
-              title="Toggle aspect lock"
+              title={t.lockAspect}
             >
               {transform.lockAspect ? (
                 <Lock className="w-3 h-3 text-[#f59e0b]" strokeWidth={1.5} />
@@ -229,10 +514,9 @@ export function RightPanel(props: RightPanelProps) {
               type="button"
               onClick={onCenterTransform}
               className="px-1.5 h-[22px] flex items-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[2px] text-[10px] text-[#e5e7eb]"
-              title="Center inside workspace"
             >
               <Target className="w-3 h-3" strokeWidth={1.5} />
-              Center
+              {t.centerBtn}
             </button>
           </div>
         </div>
@@ -242,12 +526,12 @@ export function RightPanel(props: RightPanelProps) {
             ['X', transform.x, (v: number) => onTransformChange({ ...transform, x: v })],
             ['Y', transform.y, (v: number) => onTransformChange({ ...transform, y: v })],
             [
-              'Angle',
+              t.angleLabel,
               transform.angleDeg,
               (v: number) => onTransformChange({ ...transform, angleDeg: v }),
             ],
-            ['W', transform.width, updateWidth],
-            ['H', transform.height, updateHeight],
+            [t.widthLabel, transform.width, updateWidth],
+            [t.heightLabel, transform.height, updateHeight],
           ].map(([label, val, setter]) => (
             <label key={label as string} className="flex flex-col gap-0.5">
               <span className="text-[10px] text-[#8b929e]">{label as string}</span>
@@ -263,10 +547,10 @@ export function RightPanel(props: RightPanelProps) {
         </div>
       </section>
 
-      {/* Process Settings: Laser / Hatch */}
+      {/* Process Settings */}
       <section className="p-2.5 border-b border-[#262a31] space-y-2">
         <h2 className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e]">
-          {tool === 'laser' ? 'Laser Vector Mode' : 'Process Options'}
+          {tool === 'laser' ? t.laserModeTitle : t.processOptionsTitle}
         </h2>
 
         {tool === 'laser' && (
@@ -281,7 +565,7 @@ export function RightPanel(props: RightPanelProps) {
                     : 'bg-[#1c1f24] text-[#8b929e]'
                 }`}
               >
-                Digital (ID 61)
+                {t.digitalMode}
               </button>
               <button
                 type="button"
@@ -292,14 +576,14 @@ export function RightPanel(props: RightPanelProps) {
                     : 'bg-[#1c1f24] text-[#8b929e]'
                 }`}
               >
-                PWM (ID 132)
+                {t.pwmMode}
               </button>
             </div>
 
             {laserConfig.mode === 'pwm' && (
               <div className="grid grid-cols-3 gap-1.5">
                 <label className="flex flex-col gap-0.5">
-                  <span className="text-[10px] text-[#8b929e]">EIO Pin</span>
+                  <span className="text-[10px] text-[#8b929e]">{t.eioPin}</span>
                   <input
                     type="number"
                     min="1"
@@ -315,7 +599,7 @@ export function RightPanel(props: RightPanelProps) {
                   />
                 </label>
                 <label className="flex flex-col gap-0.5">
-                  <span className="text-[10px] text-[#8b929e]">Freq (Hz)</span>
+                  <span className="text-[10px] text-[#8b929e]">{t.freqHz}</span>
                   <input
                     type="number"
                     min="10"
@@ -331,7 +615,7 @@ export function RightPanel(props: RightPanelProps) {
                   />
                 </label>
                 <label className="flex flex-col gap-0.5">
-                  <span className="text-[10px] text-[#8b929e]">Power %</span>
+                  <span className="text-[10px] text-[#8b929e]">{t.powerPct}</span>
                   <input
                     type="number"
                     min="1"
@@ -359,7 +643,7 @@ export function RightPanel(props: RightPanelProps) {
                   }
                   className="accent-[#f59e0b]"
                 />
-                Safe start/end Z
+                {t.safeTravelZ}
               </label>
               {laserConfig.safeTravelZEnabled && (
                 <input
@@ -379,7 +663,6 @@ export function RightPanel(props: RightPanelProps) {
           </div>
         )}
 
-        {/* Hatch Fill */}
         <div className="border-t border-[#262a31] pt-2 space-y-1.5">
           <div className="flex items-center justify-between">
             <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#e5e7eb]">
@@ -391,7 +674,7 @@ export function RightPanel(props: RightPanelProps) {
                 }
                 className="accent-[#f59e0b]"
               />
-              Hatch Fill (Closed paths)
+              {t.hatchLabel}
             </label>
             {hatchConfig.enabled && (
               <label className="flex items-center gap-1 text-[10px] text-[#8b929e]">
@@ -403,7 +686,7 @@ export function RightPanel(props: RightPanelProps) {
                   }
                   className="accent-[#f59e0b]"
                 />
-                Outline
+                {t.hatchOutline}
               </label>
             )}
           </div>
@@ -411,7 +694,7 @@ export function RightPanel(props: RightPanelProps) {
           {hatchConfig.enabled && (
             <div className="grid grid-cols-2 gap-1.5">
               <label className="flex flex-col gap-0.5">
-                <span className="text-[10px] text-[#8b929e]">Step (mm)</span>
+                <span className="text-[10px] text-[#8b929e]">{t.hatchStep}</span>
                 <input
                   type="number"
                   step="0.2"
@@ -428,7 +711,7 @@ export function RightPanel(props: RightPanelProps) {
                 />
               </label>
               <label className="flex flex-col gap-0.5">
-                <span className="text-[10px] text-[#8b929e]">Angle (deg)</span>
+                <span className="text-[10px] text-[#8b929e]">{t.hatchAngle}</span>
                 <input
                   type="number"
                   step="5"
@@ -447,30 +730,30 @@ export function RightPanel(props: RightPanelProps) {
         </div>
       </section>
 
-      {/* Toolpath Stats */}
+      {/* Stats */}
       <section className="p-2.5 border-b border-[#262a31]">
         <h2 className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e] mb-1.5">
-          Toolpath Stats
+          {t.statsTitle}
         </h2>
         <div className="grid grid-cols-2 gap-1 font-mono tabular-nums text-[11px]">
           <div className="bg-[#0d0e10] border border-[#262a31] rounded-[2px] px-2 py-1 flex justify-between">
-            <span className="text-[#8b929e]">Segs</span>
+            <span className="text-[#8b929e]">{t.segs}</span>
             <span className="text-[#e5e7eb]">{stats.segmentCount}</span>
           </div>
           <div className="bg-[#0d0e10] border border-[#262a31] rounded-[2px] px-2 py-1 flex justify-between">
-            <span className="text-[#8b929e]">Pts</span>
+            <span className="text-[#8b929e]">{t.pts}</span>
             <span className="text-[#e5e7eb]">{stats.pointCount}</span>
           </div>
           <div className="bg-[#0d0e10] border border-[#262a31] rounded-[2px] px-2 py-1 flex justify-between">
-            <span className="text-[#8b929e]">Cut</span>
+            <span className="text-[#8b929e]">{t.cut}</span>
             <span className="text-[#e5e7eb]">{stats.cutLengthMm.toFixed(1)}mm</span>
           </div>
           <div className="bg-[#0d0e10] border border-[#262a31] rounded-[2px] px-2 py-1 flex justify-between">
-            <span className="text-[#8b929e]">Rapid</span>
+            <span className="text-[#8b929e]">{t.rapid}</span>
             <span className="text-[#e5e7eb]">{stats.rapidLengthMm.toFixed(1)}mm</span>
           </div>
           <div className="bg-[#0d0e10] border border-[#262a31] rounded-[2px] px-2 py-1 flex justify-between">
-            <span className="text-[#8b929e]">Est</span>
+            <span className="text-[#8b929e]">{t.est}</span>
             <span className="text-[#e5e7eb]">{formatDuration(stats.estimatedSeconds)}</span>
           </div>
           <div
@@ -480,7 +763,7 @@ export function RightPanel(props: RightPanelProps) {
                 : 'bg-[#0d0e10] border-[#262a31] text-[#e5e7eb]'
             }`}
           >
-            <span className={hasOob ? 'text-[#f87171]' : 'text-[#8b929e]'}>OOB</span>
+            <span className={hasOob ? 'text-[#f87171]' : 'text-[#8b929e]'}>{t.oob}</span>
             <span>{stats.oobSegmentCount}</span>
           </div>
         </div>
@@ -490,7 +773,7 @@ export function RightPanel(props: RightPanelProps) {
       <section className="p-2.5 mt-auto space-y-2">
         <div className="flex items-center justify-between text-[10px]">
           <span className="uppercase tracking-wider font-semibold text-[#8b929e]">
-            Job Control
+            {t.jobTitle}
           </span>
           <span className="font-mono tabular-nums text-[#8b929e]">
             Q {queueStatus.inFlight}/{queueStatus.capacity} · #{queueStatus.currentIndex}
@@ -498,23 +781,19 @@ export function RightPanel(props: RightPanelProps) {
         </div>
 
         <div className="h-[6px] w-full bg-[#0d0e10] border border-[#262a31] rounded-[2px] overflow-hidden">
-          <div
-            className="h-full bg-[#f59e0b]"
-            style={{ width: `${progressPct}%` }}
-          />
+          <div className="h-full bg-[#f59e0b]" style={{ width: `${progressPct}%` }} />
         </div>
 
         <div className="flex items-center justify-between font-mono tabular-nums text-[10px] text-[#8b929e]">
           <span className="uppercase">{queueStatus.jobState}</span>
           <span>
-            {jobProgress.completedCommands}/{jobProgress.totalCommands} cmds ({progressPct.toFixed(0)}
-            %)
+            {jobProgress.completedCommands}/{jobProgress.totalCommands} ({progressPct.toFixed(0)}%)
           </span>
         </div>
 
         {hasOob && (
           <div className="px-2 py-1 bg-[#dc2626]/15 border border-[#dc2626] rounded-[3px] text-[10px] text-[#f87171]">
-            Start blocked: {stats.oobSegmentCount} segment(s) outside workspace.
+            {t.oobBlocked.replace('{n}', String(stats.oobSegmentCount))}
           </div>
         )}
 
@@ -526,7 +805,7 @@ export function RightPanel(props: RightPanelProps) {
             className="h-[30px] flex items-center justify-center gap-1 bg-[#f59e0b] hover:bg-[#d97706] text-[#0d0e10] font-semibold text-[11px] rounded-[3px] disabled:opacity-35 disabled:bg-[#1c1f24] disabled:text-[#8b929e] disabled:border disabled:border-[#262a31]"
           >
             <Play className="w-3.5 h-3.5" strokeWidth={2} />
-            Start
+            {t.start}
           </button>
 
           {isPaused ? (
@@ -537,7 +816,7 @@ export function RightPanel(props: RightPanelProps) {
               className="h-[30px] flex items-center justify-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#f59e0b] text-[#f59e0b] text-[11px] rounded-[3px] disabled:opacity-40"
             >
               <Play className="w-3.5 h-3.5" strokeWidth={1.5} />
-              Resume
+              {t.resume}
             </button>
           ) : (
             <button
@@ -547,7 +826,7 @@ export function RightPanel(props: RightPanelProps) {
               className="h-[30px] flex items-center justify-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] text-[#e5e7eb] text-[11px] rounded-[3px] disabled:opacity-40"
             >
               <Pause className="w-3.5 h-3.5" strokeWidth={1.5} />
-              Pause
+              {t.pause}
             </button>
           )}
 
@@ -558,7 +837,7 @@ export function RightPanel(props: RightPanelProps) {
             className="h-[30px] flex items-center justify-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] text-[#e5e7eb] text-[11px] rounded-[3px] disabled:opacity-40"
           >
             <Square className="w-3 h-3" strokeWidth={1.5} />
-            Stop
+            {t.stop}
           </button>
         </div>
       </section>

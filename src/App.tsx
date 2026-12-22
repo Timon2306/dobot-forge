@@ -4,13 +4,17 @@ import { FirmwareView } from './components/FirmwareView';
 import { LeftPanel } from './components/LeftPanel';
 import { LinuxPermissionBanner } from './components/LinuxPermissionBanner';
 import { PacketConsole } from './components/PacketConsole';
-import { RightPanel } from './components/RightPanel';
+import { RightPanel, type SourceMode } from './components/RightPanel';
+import { SettingsModal } from './components/SettingsModal';
 import { TopBar, type ActiveTab } from './components/TopBar';
 import { useDobotTelemetry } from './hooks/useDobotTelemetry';
 import { useEStopHotkey } from './hooks/useEStopHotkey';
 import { parseGcodeToVectors } from './lib/gcodeParser';
+import { getTranslations, type Language } from './lib/i18n';
+import { loadImageFile, traceImageToVectors, type LoadedImage } from './lib/imageToVectors';
 import { parseSvgToVectors } from './lib/svgParser';
 import { parseApiError, tauriApi } from './lib/tauriApi';
+import { buildTextVectorSource, loadCustomFontFile, type LoadedFont } from './lib/textToVectors';
 import { buildToolpath } from './lib/toolpathGenerator';
 import { DEFAULT_WORKSPACE } from './lib/workspace';
 import type {
@@ -24,8 +28,12 @@ import type {
 } from './types/dobot';
 import type {
   HatchConfig,
+  ImageTraceConfig,
   ImportedVectorSource,
+  PaperOverlayConfig,
+  TextVectorConfig,
   Transform2D,
+  WorkspaceConfig,
 } from './types/geometry';
 
 const INITIAL_TRANSFORM: Transform2D = {
@@ -37,7 +45,62 @@ const INITIAL_TRANSFORM: Transform2D = {
   lockAspect: true,
 };
 
+const INITIAL_PAPER: PaperOverlayConfig = {
+  preset: 'a5',
+  orientation: 'landscape',
+  widthMm: 210,
+  heightMm: 148,
+  centerX: 225,
+  centerY: 0,
+};
+
+const INITIAL_IMAGE_CFG: ImageTraceConfig = {
+  mode: 'contours',
+  threshold: 140,
+  contrast: 1.1,
+  invert: false,
+  resolutionPx: 140,
+  hatchSpacingMm: 1.2,
+  hatchAngleDeg: 45,
+};
+
+const INITIAL_TEXT_CFG: TextVectorConfig = {
+  content: 'Привет!\ndobot-forge',
+  style: 'mono',
+  letterHeightMm: 14,
+  letterSpacing: 0.22,
+  lineSpacing: 1.45,
+  align: 'center',
+};
+
+function loadSavedLang(): Language {
+  try {
+    const v = localStorage.getItem('dobot-forge:lang');
+    if (v === 'ru' || v === 'en') return v;
+  } catch {
+    // ignore
+  }
+  return 'ru';
+}
+
 export function App() {
+  const [language, setLanguage] = useState<Language>(loadSavedLang);
+  const [showDimensions, setShowDimensions] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [workspace, setWorkspace] = useState<WorkspaceConfig>(DEFAULT_WORKSPACE);
+  const [paper, setPaper] = useState<PaperOverlayConfig>(INITIAL_PAPER);
+
+  const t = useMemo(() => getTranslations(language), [language]);
+
+  const handleLanguageChange = (lang: Language) => {
+    setLanguage(lang);
+    try {
+      localStorage.setItem('dobot-forge:lang', lang);
+    } catch {
+      // ignore
+    }
+  };
+
   const [ports, setPorts] = useState<PortInfo[]>([]);
   const [selectedPort, setSelectedPort] = useState('');
   const [mockMode, setMockMode] = useState(true);
@@ -74,8 +137,15 @@ export function App() {
     zLimit: 120,
   });
 
+  const [sourceMode, setSourceMode] = useState<SourceMode>('file');
   const [rawFileText, setRawFileText] = useState<{ text: string; name: string } | null>(null);
-  const [source, setSource] = useState<ImportedVectorSource | null>(null);
+  const [loadedImage, setLoadedImage] = useState<LoadedImage | null>(null);
+  const [imageConfig, setImageConfig] = useState<ImageTraceConfig>(INITIAL_IMAGE_CFG);
+  const [textConfig, setTextConfig] = useState<TextVectorConfig>(INITIAL_TEXT_CFG);
+  const [customFont, setCustomFont] = useState<LoadedFont | null>(null);
+  const [customFontName, setCustomFontName] = useState<string | null>(null);
+
+  const [fileSource, setFileSource] = useState<ImportedVectorSource | null>(null);
   const [toleranceMm, setToleranceMm] = useState(0.25);
   const [optimizePath, setOptimizePath] = useState(true);
   const [transform, setTransform] = useState<Transform2D>(INITIAL_TRANSFORM);
@@ -86,10 +156,31 @@ export function App() {
     keepOutline: true,
   });
 
+  const textSource = useMemo(() => {
+    if (sourceMode !== 'text') return null;
+    try {
+      return buildTextVectorSource(textConfig, customFont, toleranceMm);
+    } catch {
+      return null;
+    }
+  }, [sourceMode, textConfig, customFont, toleranceMm]);
+
+  const source = sourceMode === 'text' ? textSource : fileSource;
+
+  // Keep transform matched to physical text size when editing text
+  useEffect(() => {
+    if (sourceMode === 'text' && textSource) {
+      setTransform((prev) => ({
+        ...prev,
+        width: Number(textSource.bounds.width.toFixed(2)),
+        height: Number(textSource.bounds.height.toFixed(2)),
+      }));
+    }
+  }, [sourceMode, textSource]);
+
   const { pose, alarms, queueStatus, jobProgress, packets, clearPackets } =
     useDobotTelemetry(logPaused);
 
-  // Keep top-level connection status synced with telemetry stream
   const effectiveStatus: ConnectionStatus = {
     connected: queueStatus.connected || connStatus.connected,
     isMock: queueStatus.connected ? queueStatus.isMock : connStatus.isMock,
@@ -141,7 +232,7 @@ export function App() {
       const parsed = lower.endsWith('.svg')
         ? parseSvgToVectors(text, name, tol)
         : parseGcodeToVectors(text, name);
-      setSource(parsed);
+      setFileSource(parsed);
       setActiveError(null);
       return parsed;
     } catch (e) {
@@ -150,7 +241,38 @@ export function App() {
     }
   }, []);
 
-  const handleImportFile = (file: File) => {
+  // Re-trace raster image whenever sliders change
+  useEffect(() => {
+    if (!loadedImage) return;
+    try {
+      const traced = traceImageToVectors(loadedImage, imageConfig);
+      setFileSource(traced);
+      setActiveError(null);
+    } catch (e) {
+      setActiveError(parseApiError(e));
+    }
+  }, [loadedImage, imageConfig]);
+
+  const handleImportFile = async (file: File) => {
+    const lower = file.name.toLowerCase();
+    setSourceMode('file');
+
+    if (/\.(png|jpe?g|bmp|webp)$/.test(lower)) {
+      try {
+        setRawFileText(null);
+        const img = await loadImageFile(file);
+        setLoadedImage(img);
+        const traced = traceImageToVectors(img, imageConfig);
+        setFileSource(traced);
+        fitSourceTransform(traced);
+        setActiveError(null);
+      } catch (e) {
+        setActiveError(parseApiError(e));
+      }
+      return;
+    }
+
+    setLoadedImage(null);
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
@@ -159,6 +281,18 @@ export function App() {
       if (parsed) fitSourceTransform(parsed);
     };
     reader.readAsText(file);
+  };
+
+  const handleUploadFont = async (file: File) => {
+    try {
+      const font = await loadCustomFontFile(file);
+      setCustomFont(font);
+      setCustomFontName(file.name);
+      setTextConfig((prev) => ({ ...prev, style: 'custom' }));
+      setActiveError(null);
+    } catch (e) {
+      setActiveError(parseApiError(e));
+    }
   };
 
   const handleToleranceChange = (tol: number) => {
@@ -191,7 +325,7 @@ export function App() {
       transform,
       hatch: hatchConfig,
       optimize: optimizePath,
-      workspace: DEFAULT_WORKSPACE,
+      workspace,
       tool,
       zCal,
       laser: laserConfig,
@@ -199,7 +333,7 @@ export function App() {
       startPos: { x: pose.x, y: pose.y },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, transform, hatchConfig, optimizePath, tool, zCal, laserConfig, motion.xyzVel, motion.velocityRatio]);
+  }, [source, transform, hatchConfig, optimizePath, workspace, tool, zCal, laserConfig, motion.xyzVel, motion.velocityRatio]);
 
   const handleConnect = async () => {
     setActiveError(null);
@@ -246,6 +380,7 @@ export function App() {
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#141619] text-[#e5e7eb]">
       <TopBar
+        t={t}
         ports={ports}
         selectedPort={selectedPort}
         onSelectPort={setSelectedPort}
@@ -262,6 +397,7 @@ export function App() {
         onTabChange={setActiveTab}
         consoleOpen={consoleOpen}
         onToggleConsole={() => setConsoleOpen((v) => !v)}
+        onOpenSettings={() => setSettingsOpen(true)}
         onEStop={handleEStop}
         onClearEStop={() =>
           void runAction(async () => {
@@ -272,12 +408,13 @@ export function App() {
       />
 
       {activeError && (
-        <LinuxPermissionBanner error={activeError} onDismiss={() => setActiveError(null)} />
+        <LinuxPermissionBanner t={t} error={activeError} onDismiss={() => setActiveError(null)} />
       )}
 
       {activeTab === 'vector' ? (
         <div className="flex-1 min-h-0 flex overflow-hidden">
           <LeftPanel
+            t={t}
             connected={effectiveStatus.connected}
             estopped={effectiveStatus.estopped}
             pose={pose}
@@ -311,7 +448,10 @@ export function App() {
 
           <div className="flex-1 min-w-0 min-h-0 flex flex-col">
             <CadCanvas
-              workspace={DEFAULT_WORKSPACE}
+              t={t}
+              workspace={workspace}
+              paper={paper}
+              showDimensions={showDimensions}
               segments={toolpath.segments}
               rapids={toolpath.rapids}
               hasSource={source !== null}
@@ -324,11 +464,12 @@ export function App() {
                   ? jobProgress.activeSegment
                   : null
               }
-              onFileDrop={handleImportFile}
+              onFileDrop={(f) => void handleImportFile(f)}
             />
 
             {consoleOpen && (
               <PacketConsole
+                t={t}
                 packets={packets}
                 paused={logPaused}
                 onTogglePause={() => setLogPaused((v) => !v)}
@@ -339,19 +480,33 @@ export function App() {
           </div>
 
           <RightPanel
+            t={t}
             connected={effectiveStatus.connected}
             estopped={effectiveStatus.estopped}
             tool={tool}
+            sourceMode={sourceMode}
+            onSourceModeChange={setSourceMode}
             source={source}
-            onImportFile={handleImportFile}
+            onImportFile={(f) => void handleImportFile(f)}
             onClearSource={() => {
-              setSource(null);
-              setRawFileText(null);
+              if (sourceMode === 'text') {
+                setTextConfig((prev) => ({ ...prev, content: '' }));
+              } else {
+                setFileSource(null);
+                setRawFileText(null);
+                setLoadedImage(null);
+              }
             }}
             toleranceMm={toleranceMm}
             onToleranceChange={handleToleranceChange}
             optimizePath={optimizePath}
             onOptimizeChange={setOptimizePath}
+            imageConfig={imageConfig}
+            onImageConfigChange={setImageConfig}
+            textConfig={textConfig}
+            onTextConfigChange={setTextConfig}
+            customFontName={customFontName}
+            onUploadFont={(f) => void handleUploadFont(f)}
             transform={transform}
             onTransformChange={setTransform}
             onCenterTransform={() =>
@@ -372,9 +527,10 @@ export function App() {
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex flex-col">
-          <FirmwareView />
+          <FirmwareView t={t} />
           {consoleOpen && (
             <PacketConsole
+              t={t}
               packets={packets}
               paused={logPaused}
               onTogglePause={() => setLogPaused((v) => !v)}
@@ -383,6 +539,29 @@ export function App() {
             />
           )}
         </div>
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          t={t}
+          language={language}
+          onLanguageChange={handleLanguageChange}
+          paper={paper}
+          onPaperChange={setPaper}
+          showDimensions={showDimensions}
+          onShowDimensionsChange={setShowDimensions}
+          workspace={workspace}
+          onWorkspaceChange={setWorkspace}
+          laserConfig={laserConfig}
+          onLaserConfigChange={setLaserConfig}
+          onResetDefaults={() => {
+            setWorkspace(DEFAULT_WORKSPACE);
+            setPaper(INITIAL_PAPER);
+            setShowDimensions(true);
+            handleLanguageChange('ru');
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
       )}
     </div>
   );

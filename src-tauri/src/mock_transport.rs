@@ -32,6 +32,7 @@ enum QueuedOp {
     },
     IoMux {
         pin: u8,
+        #[allow(dead_code)]
         multiplex: u8,
     },
     IoPwm {

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Maximize2 } from 'lucide-react';
+import type { Translator } from '../lib/i18n';
 import type { Pose } from '../types/dobot';
 import type {
+  PaperOverlayConfig,
   Point2D,
   RapidMove,
   Transform2D,
@@ -10,7 +12,10 @@ import type {
 } from '../types/geometry';
 
 interface CadCanvasProps {
+  t: Translator;
   workspace: WorkspaceConfig;
+  paper: PaperOverlayConfig;
+  showDimensions: boolean;
   segments: WorldSegment[];
   rapids: RapidMove[];
   hasSource: boolean;
@@ -26,23 +31,21 @@ type DragMode =
   | { kind: 'none' }
   | { kind: 'pan'; startX: number; startY: number; origPanX: number; origPanY: number }
   | { kind: 'move'; startWorld: Point2D; origX: number; origY: number }
-  | {
-      kind: 'scale';
-      startDist: number;
-      origW: number;
-      origH: number;
-    }
+  | { kind: 'scale'; startDist: number; origW: number; origH: number }
   | { kind: 'rotate'; startAngle: number; origAngle: number };
 
 interface ViewState {
   scale: number; // px per mm
-  panX: number; // screen offset from center
+  panX: number;
   panY: number;
 }
 
 export function CadCanvas(props: CadCanvasProps) {
   const {
+    t,
     workspace,
+    paper,
+    showDimensions,
     segments,
     rapids,
     hasSource,
@@ -62,7 +65,6 @@ export function CadCanvas(props: CadCanvasProps) {
   const [dragOver, setDragOver] = useState(false);
   const dragRef = useRef<DragMode>({ kind: 'none' });
 
-  // Fit horseshoe nicely in view
   const fitView = useCallback(() => {
     const pad = 42;
     const availW = Math.max(200, size.width - pad * 2);
@@ -71,7 +73,7 @@ export function CadCanvas(props: CadCanvasProps) {
     setView({
       scale,
       panX: 0,
-      panY: (workspace.outerRadiusMm * scale) * 0.45,
+      panY: workspace.outerRadiusMm * scale * 0.45,
     });
   }, [size.width, size.height, workspace.outerRadiusMm]);
 
@@ -106,24 +108,28 @@ export function CadCanvas(props: CadCanvasProps) {
     [size.width, size.height, view],
   );
 
-  // Transform box handle positions in world space
   const getBoxGeometry = useCallback(() => {
     const hw = transform.width * 0.5;
     const hh = transform.height * 0.5;
     const rad = (transform.angleDeg * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    const toW = (lx: number, ly: number): Point2D => ({
-      x: transform.x + lx * cos - ly * sin,
-      y: transform.y + lx * sin + ly * cos,
-    });
-    const corners = [toW(-hw, -hh), toW(hw, -hh), toW(hw, hh), toW(-hw, hh)];
-    const rotHandle = toW(hw + 18 / view.scale, 0);
-    const scaleHandle = toW(-hw, -hh);
+    // lx = left->right (maps to -Y), ly = bottom->top (maps to +X)
+    const toW = (lx: number, ly: number): Point2D => {
+      const rx = lx * cos - ly * sin;
+      const ry = lx * sin + ly * cos;
+      return {
+        x: transform.x + ry,
+        y: transform.y - rx,
+      };
+    };
+    // bottom-left, top-left, top-right, bottom-right in screen orientation
+    const corners = [toW(-hw, -hh), toW(-hw, hh), toW(hw, hh), toW(hw, -hh)];
+    const rotHandle = toW(0, hh + 18 / view.scale);
+    const scaleHandle = toW(hw, -hh);
     return { corners, rotHandle, scaleHandle };
   }, [transform, view.scale]);
 
-  // Draw canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -137,7 +143,7 @@ export function CadCanvas(props: CadCanvasProps) {
     ctx.fillStyle = '#0d0e10';
     ctx.fillRect(0, 0, size.width, size.height);
 
-    // Millimeter grid (adaptive spacing)
+    // Millimeter grid
     const targetPx = 40;
     const rawMm = targetPx / view.scale;
     const gridStep =
@@ -167,10 +173,9 @@ export function CadCanvas(props: CadCanvasProps) {
     }
     ctx.stroke();
 
-    // Dobot Magician horseshoe workspace envelope
+    // Dobot horseshoe workspace envelope
     const origin = worldToScreen(0, 0);
     const halfRad = (workspace.halfAngleDeg * Math.PI) / 180;
-    // Screen angle for +X (up) is -PI/2; +Y (left) goes toward -PI
     const startA = -Math.PI * 0.5 - halfRad;
     const endA = -Math.PI * 0.5 + halfRad;
 
@@ -186,7 +191,50 @@ export function CadCanvas(props: CadCanvasProps) {
     ctx.stroke();
     ctx.restore();
 
-    // Workspace reference arcs & labels
+    // Physical paper sheet overlay (widthMm = left->right along Y, heightMm = bottom->top along X)
+    if (paper.preset !== 'none') {
+      const pTL = worldToScreen(
+        paper.centerX + paper.heightMm * 0.5,
+        paper.centerY + paper.widthMm * 0.5,
+      );
+      const pBR = worldToScreen(
+        paper.centerX - paper.heightMm * 0.5,
+        paper.centerY - paper.widthMm * 0.5,
+      );
+      const pw = pBR.x - pTL.x;
+      const ph = pBR.y - pTL.y;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(229, 231, 235, 0.045)';
+      ctx.fillRect(pTL.x, pTL.y, pw, ph);
+      ctx.setLineDash([5, 3]);
+      ctx.strokeStyle = '#4b5563';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(pTL.x, pTL.y, pw, ph);
+      ctx.setLineDash([]);
+
+      // Corner ticks
+      const tick = 6;
+      ctx.strokeStyle = '#9ca3af';
+      ctx.beginPath();
+      ctx.moveTo(pTL.x, pTL.y + tick); ctx.lineTo(pTL.x, pTL.y); ctx.lineTo(pTL.x + tick, pTL.y);
+      ctx.moveTo(pBR.x - tick, pTL.y); ctx.lineTo(pBR.x, pTL.y); ctx.lineTo(pBR.x, pTL.y + tick);
+      ctx.moveTo(pTL.x, pBR.y - tick); ctx.lineTo(pTL.x, pBR.y); ctx.lineTo(pTL.x + tick, pBR.y);
+      ctx.moveTo(pBR.x - tick, pBR.y); ctx.lineTo(pBR.x, pBR.y); ctx.lineTo(pBR.x, pBR.y - tick);
+      ctx.stroke();
+
+      const presetName = paper.preset === 'sq100' ? '100×100' : paper.preset.toUpperCase();
+      ctx.fillStyle = '#9ca3af';
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.fillText(
+        `${presetName} · ${paper.widthMm}×${paper.heightMm} mm`,
+        pTL.x + 5,
+        pTL.y - 5,
+      );
+      ctx.restore();
+    }
+
+    // Workspace reference labels
     ctx.fillStyle = '#5c6370';
     ctx.font = '10px ui-monospace, monospace';
     ctx.fillText(
@@ -266,7 +314,7 @@ export function CadCanvas(props: CadCanvasProps) {
       }
     }
 
-    // Transform bounding box & handles
+    // Transform bounding box, handles & live mm dimension callouts
     if (hasSource) {
       const { corners, rotHandle, scaleHandle } = getBoxGeometry();
       const sCorners = corners.map((c) => worldToScreen(c.x, c.y));
@@ -288,10 +336,41 @@ export function CadCanvas(props: CadCanvasProps) {
       ctx.stroke();
       ctx.setLineDash([]);
 
+      // Dimension callouts (W × H mm)
+      if (showDimensions) {
+        const wText = `${transform.width.toFixed(1)} mm`;
+        const hText = `${transform.height.toFixed(1)} mm`;
+        ctx.font = '10px ui-monospace, monospace';
+        const bottomMid = {
+          x: (sCorners[0].x + sCorners[3].x) * 0.5,
+          y: (sCorners[0].y + sCorners[3].y) * 0.5,
+        };
+        const sideMid = {
+          x: (sCorners[2].x + sCorners[3].x) * 0.5,
+          y: (sCorners[2].y + sCorners[3].y) * 0.5,
+        };
+
+        const drawLabel = (text: string, x: number, y: number) => {
+          const tw = ctx.measureText(text).width + 8;
+          ctx.fillStyle = '#141619';
+          ctx.fillRect(x - tw * 0.5, y - 7, tw, 14);
+          ctx.strokeStyle = '#363c46';
+          ctx.strokeRect(x - tw * 0.5, y - 7, tw, 14);
+          ctx.fillStyle = '#f59e0b';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, x, y + 0.5);
+        };
+
+        drawLabel(wText, bottomMid.x, bottomMid.y + 13);
+        drawLabel(hText, sideMid.x + 30, sideMid.y);
+      }
+
       // Rotation stem & handle
       ctx.beginPath();
       ctx.moveTo(topMid.x, topMid.y);
       ctx.lineTo(sRot.x, sRot.y);
+      ctx.strokeStyle = '#6b7280';
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(sRot.x, sRot.y, 4.5, 0, Math.PI * 2);
@@ -331,6 +410,8 @@ export function CadCanvas(props: CadCanvasProps) {
     size,
     view,
     workspace,
+    paper,
+    showDimensions,
     segments,
     rapids,
     hasSource,
@@ -362,7 +443,6 @@ export function CadCanvas(props: CadCanvasProps) {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
-    // Middle or right button pans canvas
     if (e.button === 1 || e.button === 2) {
       e.currentTarget.setPointerCapture(e.pointerId);
       dragRef.current = {
@@ -383,9 +463,10 @@ export function CadCanvas(props: CadCanvasProps) {
 
       if (Math.hypot(sx - sRot.x, sy - sRot.y) <= 9) {
         e.currentTarget.setPointerCapture(e.pointerId);
+        // Angle in screen-right/up coordinates: (dx = -(w.y - y), dy = w.x - x)
         dragRef.current = {
           kind: 'rotate',
-          startAngle: Math.atan2(w.y - transform.y, w.x - transform.x),
+          startAngle: Math.atan2(w.x - transform.x, -(w.y - transform.y)),
           origAngle: transform.angleDeg,
         };
         return;
@@ -446,7 +527,7 @@ export function CadCanvas(props: CadCanvasProps) {
         height: Number((drag.origH * ratio).toFixed(2)),
       });
     } else if (drag.kind === 'rotate') {
-      const ang = Math.atan2(w.y - transform.y, w.x - transform.x);
+      const ang = Math.atan2(w.x - transform.x, -(w.y - transform.y));
       const deltaDeg = ((ang - drag.startAngle) * 180) / Math.PI;
       onTransformChange({
         ...transform,
@@ -458,6 +539,12 @@ export function CadCanvas(props: CadCanvasProps) {
   const handlePointerUp = () => {
     dragRef.current = { kind: 'none' };
   };
+
+  // Scale bar calculation (~70px wide nice round mm number)
+  const rawBarMm = 70 / view.scale;
+  const barMm =
+    rawBarMm <= 5 ? 5 : rawBarMm <= 12 ? 10 : rawBarMm <= 25 ? 20 : rawBarMm <= 60 ? 50 : 100;
+  const barPx = barMm * view.scale;
 
   return (
     <div
@@ -488,26 +575,32 @@ export function CadCanvas(props: CadCanvasProps) {
         onContextMenu={(e) => e.preventDefault()}
       />
 
-      {/* Minimal overlay readouts */}
-      <div className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-2 bg-[#141619]/90 border border-[#262a31] rounded-[3px] px-2 py-0.5 font-mono tabular-nums text-[11px] text-[#8b929e]">
+      {/* Minimal overlay readouts + physical scale bar */}
+      <div className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-2.5 bg-[#141619]/90 border border-[#262a31] rounded-[3px] px-2 py-0.5 font-mono tabular-nums text-[11px] text-[#8b929e]">
         <span>X {cursorWorld.x.toFixed(1)}</span>
         <span>Y {cursorWorld.y.toFixed(1)} mm</span>
-        <span className="border-l border-[#262a31] pl-2">{(view.scale * 100).toFixed(0)}%</span>
+        <span className="border-l border-[#262a31] pl-2 flex items-center gap-1.5">
+          <span
+            className="inline-block h-[4px] border-x border-b border-[#9ca3af]"
+            style={{ width: `${Math.max(16, Math.round(barPx))}px` }}
+          />
+          <span>{barMm}mm</span>
+        </span>
       </div>
 
       <button
         type="button"
         onClick={fitView}
         className="absolute bottom-2 right-2 h-[24px] px-2 flex items-center gap-1 bg-[#141619] hover:bg-[#1c1f24] border border-[#262a31] rounded-[3px] text-[10px] text-[#8b929e] hover:text-[#e5e7eb]"
-        title="Fit workspace"
+        title={t.fitView}
       >
         <Maximize2 className="w-3 h-3" strokeWidth={1.5} />
-        Fit
+        {t.fitView}
       </button>
 
       {!hasSource && (
         <div className="pointer-events-none absolute top-2 left-2 bg-[#141619]/90 border border-[#262a31] rounded-[3px] px-2 py-1 text-[10px] text-[#8b929e]">
-          Drop .svg / .gcode file here or use Import
+          {t.canvasHint}
         </div>
       )}
     </div>

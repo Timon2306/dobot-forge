@@ -84,10 +84,19 @@ export interface ApiError {
   linuxHint: string | null;
 }
 
+export interface DiscoveredHex {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+  source: string;
+}
+
 export interface FirmwareEnvironment {
   avrdudeFound: boolean;
   avrdudePath: string | null;
   avrdudeVersion: string | null;
+  discoveredHex: DiscoveredHex[];
+  searchedLocations: string[];
 }
 
 export type PtpMode = 'JumpXyz' | 'MovjXyz' | 'MovlXyz';
