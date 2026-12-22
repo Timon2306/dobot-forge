@@ -51,7 +51,7 @@ export interface ImportedVectorSource {
   bounds: Bounds2D;
 }
 
-export type PaperPresetId = 'none' | 'a4' | 'a5' | 'a6' | 'sq100' | 'custom';
+export type PaperPresetId = 'none' | 'a4' | 'a5' | 'a6' | 'sq100' | 'custom' | 'polygon';
 
 export interface PaperOverlayConfig {
   preset: PaperPresetId;
@@ -60,10 +60,12 @@ export interface PaperOverlayConfig {
   heightMm: number;
   centerX: number;
   centerY: number;
+  angleDeg: number;
+  customPoints: Point2D[];
 }
 
 export interface ImageTraceConfig {
-  mode: 'contours' | 'hatch';
+  mode: 'contours' | 'sketch' | 'hatch';
   threshold: number; // 0..255
   contrast: number; // 0.5..2.5
   invert: boolean;

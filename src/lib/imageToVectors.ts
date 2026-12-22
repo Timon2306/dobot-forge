@@ -52,7 +52,6 @@ function sampleGrayscale(
     return { w, h, gray: new Float32Array(w * h).fill(255) };
   }
 
-  // White background flattens PNG transparency cleanly
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(loaded.img, 0, 0, w, h);
@@ -102,34 +101,16 @@ function simplifyRDP(pts: Point2D[], eps: number): Point2D[] {
   return [first, last];
 }
 
-/**
- * Marching Squares binary contour extraction + segment chaining + RDP simplification.
- */
-function traceContours(
-  w: number,
-  h: number,
-  gray: Float32Array,
-  threshold: number,
-): Polyline[] {
-  // Pad 1px white border so edge-touching shapes always close cleanly
-  const pw = w + 2;
-  const ph = h + 2;
-  const bin = new Uint8Array(pw * ph);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      bin[(y + 1) * pw + (x + 1)] = gray[y * w + x] < threshold ? 1 : 0;
-    }
-  }
-
+function marchingSquaresBinary(w: number, h: number, bin: Uint8Array): Polyline[] {
   type Seg = [Point2D, Point2D];
   const segs: Seg[] = [];
 
-  for (let y = 0; y < ph - 1; y++) {
-    for (let x = 0; x < pw - 1; x++) {
-      const tl = bin[y * pw + x];
-      const tr = bin[y * pw + x + 1];
-      const br = bin[(y + 1) * pw + x + 1];
-      const bl = bin[(y + 1) * pw + x];
+  for (let y = 0; y < h - 1; y++) {
+    for (let x = 0; x < w - 1; x++) {
+      const tl = bin[y * w + x];
+      const tr = bin[y * w + x + 1];
+      const br = bin[(y + 1) * w + x + 1];
+      const bl = bin[(y + 1) * w + x];
       const code = (tl << 3) | (tr << 2) | (br << 1) | bl;
       if (code === 0 || code === 15) continue;
 
@@ -175,7 +156,6 @@ function traceContours(
     }
   }
 
-  // Chain contiguous edge segments into polylines via quantized endpoint map
   const key = (p: Point2D) => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
   const adj = new Map<string, number[]>();
   const used = new Uint8Array(segs.length);
@@ -221,10 +201,16 @@ function traceContours(
     extend(false);
 
     if (chain.length >= 4) {
-      const closed = Math.hypot(chain[0].x - chain[chain.length - 1].x, chain[0].y - chain[chain.length - 1].y) < 1.1;
+      const closed =
+        Math.hypot(chain[0].x - chain[chain.length - 1].x, chain[0].y - chain[chain.length - 1].y) <
+        1.1;
       if (closed) chain[chain.length - 1] = chain[0];
       const simplified = simplifyRDP(chain, 0.55);
-      if (simplified.length >= 3 || (simplified.length === 2 && Math.hypot(simplified[1].x - simplified[0].x, simplified[1].y - simplified[0].y) > 2)) {
+      if (
+        simplified.length >= 3 ||
+        (simplified.length === 2 &&
+          Math.hypot(simplified[1].x - simplified[0].x, simplified[1].y - simplified[0].y) > 2)
+      ) {
         polylines.push({
           points: simplified,
           closed,
@@ -238,75 +224,130 @@ function traceContours(
 }
 
 /**
- * Fast grayscale scanline hatch shading (variable-length solid lines).
- * Dark areas produce solid strokes; bright areas stay empty.
+ * Clean binary contours without an artificial outer border frame.
  */
-function traceGrayscaleHatch(
+function traceContours(
+  w: number,
+  h: number,
+  gray: Float32Array,
+  threshold: number,
+): Polyline[] {
+  const bin = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    bin[i] = gray[i] < threshold ? 1 : 0;
+  }
+  return marchingSquaresBinary(w, h, bin);
+}
+
+/**
+ * Sobel edge + local dark-stroke portrait sketch extractor.
+ */
+function traceSketchEdges(
+  w: number,
+  h: number,
+  gray: Float32Array,
+  threshold: number,
+): Polyline[] {
+  const bin = new Uint8Array(w * h);
+  const edgeThreshold = Math.max(24, (threshold / 255) * 165);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const gx =
+        -gray[(y - 1) * w + (x - 1)] +
+        gray[(y - 1) * w + (x + 1)] -
+        2 * gray[y * w + (x - 1)] +
+        2 * gray[y * w + (x + 1)] -
+        gray[(y + 1) * w + (x - 1)] +
+        gray[(y + 1) * w + (x + 1)];
+      const gy =
+        -gray[(y - 1) * w + (x - 1)] -
+        2 * gray[(y - 1) * w + x] -
+        gray[(y - 1) * w + (x + 1)] +
+        gray[(y + 1) * w + (x - 1)] +
+        2 * gray[(y + 1) * w + x] +
+        gray[(y + 1) * w + (x + 1)];
+      bin[y * w + x] = Math.hypot(gx, gy) > edgeThreshold ? 1 : 0;
+    }
+  }
+  return marchingSquaresBinary(w, h, bin);
+}
+
+/**
+ * Multi-tone Cross-Hatch + crisp Sobel edges for portrait/photo engraving.
+ */
+function traceCrossHatchWithEdges(
   w: number,
   h: number,
   gray: Float32Array,
   cfg: ImageTraceConfig,
 ): Polyline[] {
-  const rad = (cfg.hatchAngleDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
+  const layers: Array<[number, number, number]> = [
+    [cfg.hatchAngleDeg, cfg.threshold + 36, 1.0],
+    [cfg.hatchAngleDeg + 90, cfg.threshold - 12, 1.25],
+    [cfg.hatchAngleDeg + 45, cfg.threshold - 52, 1.25],
+  ];
 
   const cx = w * 0.5;
   const cy = h * 0.5;
   const diag = Math.hypot(w, h);
-  const stepPx = Math.max(1.2, Math.min(8, (cfg.hatchSpacingMm / 80) * Math.max(w, h)));
+  const baseStepPx = Math.max(1.8, (cfg.hatchSpacingMm / 80) * Math.max(w, h) * 1.15);
 
   const polylines: Polyline[] = [];
-  let row = 0;
 
-  for (let v = -diag * 0.5; v <= diag * 0.5; v += stepPx) {
-    let drawing = false;
-    let segStart: Point2D | null = null;
-    const rowSegs: Polyline[] = [];
+  for (const [angle, levelThresh, mult] of layers) {
+    const rad = (angle * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const step = baseStepPx * mult;
+    let row = 0;
 
-    for (let u = -diag * 0.5; u <= diag * 0.5; u += 1.0) {
-      const px = Math.round(cx + u * cos - v * sin);
-      const py = Math.round(cy + u * sin + v * cos);
+    for (let v = -diag * 0.5; v <= diag * 0.5; v += step) {
+      let drawing = false;
+      let segStart: Point2D | null = null;
+      const rowSegs: Polyline[] = [];
 
-      let dark = false;
-      if (px >= 0 && px < w && py >= 0 && py < h) {
-        const lum = gray[py * w + px];
-        // Slight alternating row threshold modulation gives crisp halftone shading
-        const rowShift = ((row % 3) - 1) * 28;
-        dark = lum < cfg.threshold + rowShift;
-      }
+      for (let u = -diag * 0.5; u <= diag * 0.5; u += 1.0) {
+        const px = Math.round(cx + u * cos - v * sin);
+        const py = Math.round(cy + u * sin + v * cos);
 
-      if (dark && !drawing) {
-        drawing = true;
-        segStart = { x: px, y: py };
-      } else if (!dark && drawing && segStart) {
-        const endPt = { x: px, y: py };
-        if (Math.hypot(endPt.x - segStart.x, endPt.y - segStart.y) >= 1.2) {
-          rowSegs.push({
-            points: [segStart, endPt],
-            closed: false,
-            source: 'outline',
-          });
+        const dark =
+          px >= 0 && px < w && py >= 0 && py < h ? gray[py * w + px] < levelThresh : false;
+
+        if (dark && !drawing) {
+          drawing = true;
+          segStart = { x: px, y: py };
+        } else if (!dark && drawing && segStart) {
+          const endPt = { x: px, y: py };
+          if (Math.hypot(endPt.x - segStart.x, endPt.y - segStart.y) >= 1.5) {
+            rowSegs.push({
+              points: [segStart, endPt],
+              closed: false,
+              source: 'hatch',
+            });
+          }
+          drawing = false;
+          segStart = null;
         }
-        drawing = false;
-        segStart = null;
       }
-    }
 
-    if (drawing && segStart) {
-      const px = Math.round(cx + diag * 0.5 * cos - v * sin);
-      const py = Math.round(cy + diag * 0.5 * sin + v * cos);
-      rowSegs.push({ points: [segStart, { x: px, y: py }], closed: false, source: 'outline' });
-    }
+      if (drawing && segStart) {
+        const px = Math.round(cx + diag * 0.5 * cos - v * sin);
+        const py = Math.round(cy + diag * 0.5 * sin + v * cos);
+        rowSegs.push({ points: [segStart, { x: px, y: py }], closed: false, source: 'hatch' });
+      }
 
-    if (row % 2 === 1) {
-      rowSegs.reverse();
-      rowSegs.forEach((s) => s.points.reverse());
+      if (row % 2 === 1) {
+        rowSegs.reverse();
+        rowSegs.forEach((s) => s.points.reverse());
+      }
+      polylines.push(...rowSegs);
+      row++;
     }
-    polylines.push(...rowSegs);
-    row++;
   }
 
+  // Overlay crisp Sobel edges for recognizable facial/object detail
+  const edges = traceSketchEdges(w, h, gray, Math.max(90, cfg.threshold));
+  polylines.push(...edges);
   return polylines;
 }
 
@@ -319,8 +360,10 @@ export function traceImageToVectors(
 
   const raw =
     cfg.mode === 'hatch'
-      ? traceGrayscaleHatch(w, h, gray, cfg)
-      : traceContours(w, h, gray, cfg.threshold);
+      ? traceCrossHatchWithEdges(w, h, gray, cfg)
+      : cfg.mode === 'sketch'
+        ? traceSketchEdges(w, h, gray, cfg.threshold)
+        : traceContours(w, h, gray, cfg.threshold);
 
   if (raw.length === 0) {
     throw new Error('No lines detected — try adjusting Threshold or Invert');

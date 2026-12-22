@@ -23,7 +23,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const PAPER_SIZES: Record<Exclude<PaperPresetId, 'none' | 'custom'>, [number, number]> = {
+const PAPER_SIZES: Record<Exclude<PaperPresetId, 'none' | 'custom' | 'polygon'>, [number, number]> = {
   a4: [297, 210],
   a5: [210, 148],
   a6: [148, 105],
@@ -48,7 +48,7 @@ export function SettingsModal(props: SettingsModalProps) {
   } = props;
 
   const selectPreset = (preset: PaperPresetId) => {
-    if (preset === 'none' || preset === 'custom') {
+    if (preset === 'none' || preset === 'custom' || preset === 'polygon') {
       onPaperChange({ ...paper, preset });
       return;
     }
@@ -136,6 +136,7 @@ export function SettingsModal(props: SettingsModalProps) {
                   ['a5', 'A5 (210×148)'],
                   ['a4', 'A4 (297×210)'],
                   ['custom', t.paperCustom],
+                  ['polygon', t.paperPolygon],
                 ] as Array<[PaperPresetId, string]>
               ).map(([id, label]) => (
                 <button
@@ -153,7 +154,7 @@ export function SettingsModal(props: SettingsModalProps) {
               ))}
             </div>
 
-            {paper.preset !== 'none' && (
+            {paper.preset !== 'none' && paper.preset !== 'polygon' && (
               <>
                 <div className="grid grid-cols-2 border border-[#262a31] rounded-[3px] overflow-hidden">
                   <button
@@ -180,7 +181,7 @@ export function SettingsModal(props: SettingsModalProps) {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-5 gap-1.5">
                   <label className="flex flex-col gap-0.5">
                     <span className="text-[10px] text-[#8b929e]">X (mm)</span>
                     <input
@@ -189,7 +190,7 @@ export function SettingsModal(props: SettingsModalProps) {
                       onChange={(e) =>
                         onPaperChange({ ...paper, centerX: parseFloat(e.target.value) || 0 })
                       }
-                      className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+                      className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
@@ -200,7 +201,7 @@ export function SettingsModal(props: SettingsModalProps) {
                       onChange={(e) =>
                         onPaperChange({ ...paper, centerY: parseFloat(e.target.value) || 0 })
                       }
-                      className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+                      className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
@@ -217,7 +218,7 @@ export function SettingsModal(props: SettingsModalProps) {
                           widthMm: Math.max(10, parseFloat(e.target.value) || 100),
                         })
                       }
-                      className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+                      className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
                     />
                   </label>
                   <label className="flex flex-col gap-0.5">
@@ -234,7 +235,19 @@ export function SettingsModal(props: SettingsModalProps) {
                           heightMm: Math.max(10, parseFloat(e.target.value) || 100),
                         })
                       }
-                      className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+                      className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-[#8b929e]">{t.angleLabel}</span>
+                    <input
+                      type="number"
+                      step="5"
+                      value={paper.angleDeg}
+                      onChange={(e) =>
+                        onPaperChange({ ...paper, angleDeg: parseFloat(e.target.value) || 0 })
+                      }
+                      className="h-[24px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
                     />
                   </label>
                 </div>

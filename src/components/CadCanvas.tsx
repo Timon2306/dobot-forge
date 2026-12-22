@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Maximize2 } from 'lucide-react';
+import {
+  Crosshair,
+  Maximize2,
+  MousePointerClick,
+  RotateCcw,
+  RotateCw,
+  Scan,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
 import type { Translator } from '../lib/i18n';
 import type { Pose } from '../types/dobot';
 import type {
@@ -15,12 +24,14 @@ interface CadCanvasProps {
   t: Translator;
   workspace: WorkspaceConfig;
   paper: PaperOverlayConfig;
+  onPaperChange: (next: PaperOverlayConfig) => void;
   showDimensions: boolean;
   segments: WorldSegment[];
   rapids: RapidMove[];
   hasSource: boolean;
   transform: Transform2D;
   onTransformChange: (next: Transform2D) => void;
+  onFitToSheet: () => void;
   pose: Pose;
   laserActive: boolean;
   activeSegment: number | null;
@@ -45,12 +56,14 @@ export function CadCanvas(props: CadCanvasProps) {
     t,
     workspace,
     paper,
+    onPaperChange,
     showDimensions,
     segments,
     rapids,
     hasSource,
     transform,
     onTransformChange,
+    onFitToSheet,
     pose,
     laserActive,
     activeSegment,
@@ -63,6 +76,8 @@ export function CadCanvas(props: CadCanvasProps) {
   const [view, setView] = useState<ViewState>({ scale: 1.55, panX: 0, panY: 165 });
   const [cursorWorld, setCursorWorld] = useState<Point2D>({ x: 0, y: 0 });
   const [dragOver, setDragOver] = useState(false);
+  const [sheetBarOpen, setSheetBarOpen] = useState(false);
+  const [pickMode, setPickMode] = useState(false);
   const dragRef = useRef<DragMode>({ kind: 'none' });
 
   const fitView = useCallback(() => {
@@ -91,7 +106,6 @@ export function CadCanvas(props: CadCanvasProps) {
     return () => ro.disconnect();
   }, []);
 
-  // World (+X up, +Y left) <-> Screen (px)
   const worldToScreen = useCallback(
     (wx: number, wy: number): Point2D => ({
       x: size.width * 0.5 + view.panX - wy * view.scale,
@@ -114,21 +128,28 @@ export function CadCanvas(props: CadCanvasProps) {
     const rad = (transform.angleDeg * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    // lx = left->right (maps to -Y), ly = bottom->top (maps to +X)
     const toW = (lx: number, ly: number): Point2D => {
       const rx = lx * cos - ly * sin;
       const ry = lx * sin + ly * cos;
-      return {
-        x: transform.x + ry,
-        y: transform.y - rx,
-      };
+      return { x: transform.x + ry, y: transform.y - rx };
     };
-    // bottom-left, top-left, top-right, bottom-right in screen orientation
     const corners = [toW(-hw, -hh), toW(-hw, hh), toW(hw, hh), toW(hw, -hh)];
     const rotHandle = toW(0, hh + 18 / view.scale);
     const scaleHandle = toW(hw, -hh);
     return { corners, rotHandle, scaleHandle };
   }, [transform, view.scale]);
+
+  const addProbePoint = (pt: Point2D) => {
+    const nextPts = [
+      ...paper.customPoints,
+      { x: Number(pt.x.toFixed(1)), y: Number(pt.y.toFixed(1)) },
+    ];
+    onPaperChange({
+      ...paper,
+      preset: 'polygon',
+      customPoints: nextPts,
+    });
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -173,7 +194,7 @@ export function CadCanvas(props: CadCanvasProps) {
     }
     ctx.stroke();
 
-    // Dobot horseshoe workspace envelope
+    // Dobot horseshoe workspace
     const origin = worldToScreen(0, 0);
     const halfRad = (workspace.halfAngleDeg * Math.PI) / 180;
     const startA = -Math.PI * 0.5 - halfRad;
@@ -191,51 +212,130 @@ export function CadCanvas(props: CadCanvasProps) {
     ctx.stroke();
     ctx.restore();
 
-    // Physical paper sheet overlay (widthMm = left->right along Y, heightMm = bottom->top along X)
-    if (paper.preset !== 'none') {
-      const pTL = worldToScreen(
-        paper.centerX + paper.heightMm * 0.5,
-        paper.centerY + paper.widthMm * 0.5,
-      );
-      const pBR = worldToScreen(
-        paper.centerX - paper.heightMm * 0.5,
-        paper.centerY - paper.widthMm * 0.5,
-      );
-      const pw = pBR.x - pTL.x;
-      const ph = pBR.y - pTL.y;
+    const drawEdgeTag = (text: string, sx: number, sy: number, color = '#9ca3af') => {
+      ctx.font = '10px ui-monospace, monospace';
+      const tw = ctx.measureText(text).width + 6;
+      ctx.fillStyle = 'rgba(20, 22, 25, 0.9)';
+      ctx.fillRect(sx - tw * 0.5, sy - 7, tw, 14);
+      ctx.fillStyle = color;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, sx, sy + 0.5);
+    };
+
+    // Paper sheet / Custom probed polygon overlay
+    if (paper.preset === 'polygon' && paper.customPoints.length > 0) {
+      const pts = paper.customPoints;
+      ctx.save();
+
+      if (pts.length === 2) {
+        // Two opposite corners -> show rectangle preview
+        const a = pts[0];
+        const b = pts[1];
+        const poly = [a, { x: a.x, y: b.y }, b, { x: b.x, y: a.y }];
+        const sPoly = poly.map((p) => worldToScreen(p.x, p.y));
+        ctx.beginPath();
+        ctx.moveTo(sPoly[0].x, sPoly[0].y);
+        for (let i = 1; i < 4; i++) ctx.lineTo(sPoly[i].x, sPoly[i].y);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(229, 231, 235, 0.05)';
+        ctx.fill();
+        ctx.setLineDash([5, 3]);
+        ctx.strokeStyle = '#9ca3af';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const dw = Math.abs(b.y - a.y);
+        const dh = Math.abs(b.x - a.x);
+        drawEdgeTag(`${dw.toFixed(1)} mm`, (sPoly[0].x + sPoly[1].x) * 0.5, (sPoly[0].y + sPoly[1].y) * 0.5 - 10);
+        drawEdgeTag(`${dh.toFixed(1)} mm`, (sPoly[1].x + sPoly[2].x) * 0.5 + 26, (sPoly[1].y + sPoly[2].y) * 0.5);
+      } else if (pts.length >= 3) {
+        const sPts = pts.map((p) => worldToScreen(p.x, p.y));
+        ctx.beginPath();
+        ctx.moveTo(sPts[0].x, sPts[0].y);
+        for (let i = 1; i < sPts.length; i++) ctx.lineTo(sPts[i].x, sPts[i].y);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(229, 231, 235, 0.055)';
+        ctx.fill();
+        ctx.setLineDash([5, 3]);
+        ctx.strokeStyle = '#9ca3af';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % pts.length];
+          const len = Math.hypot(b.x - a.x, b.y - a.y);
+          const sa = sPts[i];
+          const sb = sPts[(i + 1) % pts.length];
+          drawEdgeTag(`${len.toFixed(1)}`, (sa.x + sb.x) * 0.5, (sa.y + sb.y) * 0.5);
+        }
+      }
+
+      // Draw vertex markers #1..#N
+      pts.forEach((p, idx) => {
+        const sp = worldToScreen(p.x, p.y);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fill();
+        ctx.strokeStyle = '#0d0e10';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillStyle = '#e5e7eb';
+        ctx.textAlign = 'left';
+        ctx.fillText(`#${idx + 1}`, sp.x + 6, sp.y - 6);
+      });
+
+      ctx.restore();
+    } else if (paper.preset !== 'none' && paper.preset !== 'polygon') {
+      const hw = paper.widthMm * 0.5;
+      const hh = paper.heightMm * 0.5;
+      const rad = (paper.angleDeg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const toSheetW = (lx: number, ly: number): Point2D => {
+        const rx = lx * cos - ly * sin;
+        const ry = lx * sin + ly * cos;
+        return { x: paper.centerX + ry, y: paper.centerY - rx };
+      };
+      const corners = [
+        toSheetW(-hw, hh), // TL
+        toSheetW(hw, hh), // TR
+        toSheetW(hw, -hh), // BR
+        toSheetW(-hw, -hh), // BL
+      ].map((c) => worldToScreen(c.x, c.y));
 
       ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(corners[0].x, corners[0].y);
+      for (let i = 1; i < 4; i++) ctx.lineTo(corners[i].x, corners[i].y);
+      ctx.closePath();
       ctx.fillStyle = 'rgba(229, 231, 235, 0.045)';
-      ctx.fillRect(pTL.x, pTL.y, pw, ph);
+      ctx.fill();
       ctx.setLineDash([5, 3]);
       ctx.strokeStyle = '#4b5563';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(pTL.x, pTL.y, pw, ph);
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
       ctx.setLineDash([]);
 
-      // Corner ticks
-      const tick = 6;
-      ctx.strokeStyle = '#9ca3af';
-      ctx.beginPath();
-      ctx.moveTo(pTL.x, pTL.y + tick); ctx.lineTo(pTL.x, pTL.y); ctx.lineTo(pTL.x + tick, pTL.y);
-      ctx.moveTo(pBR.x - tick, pTL.y); ctx.lineTo(pBR.x, pTL.y); ctx.lineTo(pBR.x, pTL.y + tick);
-      ctx.moveTo(pTL.x, pBR.y - tick); ctx.lineTo(pTL.x, pBR.y); ctx.lineTo(pTL.x + tick, pBR.y);
-      ctx.moveTo(pBR.x - tick, pBR.y); ctx.lineTo(pBR.x, pBR.y); ctx.lineTo(pBR.x, pBR.y - tick);
-      ctx.stroke();
-
       const presetName = paper.preset === 'sq100' ? '100×100' : paper.preset.toUpperCase();
-      ctx.fillStyle = '#9ca3af';
-      ctx.font = '10px ui-monospace, monospace';
-      ctx.fillText(
-        `${presetName} · ${paper.widthMm}×${paper.heightMm} mm`,
-        pTL.x + 5,
-        pTL.y - 5,
+      const angLabel = paper.angleDeg !== 0 ? ` ${paper.angleDeg}°` : '';
+      drawEdgeTag(
+        `${presetName} · ${paper.widthMm}×${paper.heightMm} mm${angLabel}`,
+        (corners[0].x + corners[1].x) * 0.5,
+        (corners[0].y + corners[1].y) * 0.5 - 10,
       );
       ctx.restore();
     }
 
     // Workspace reference labels
     ctx.fillStyle = '#5c6370';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
     ctx.font = '10px ui-monospace, monospace';
     ctx.fillText(
       `R${workspace.innerRadiusMm}`,
@@ -264,13 +364,12 @@ export function CadCanvas(props: CadCanvasProps) {
     ctx.fillText('+X', xEnd.x + 5, xEnd.y + 4);
     ctx.fillText('+Y', yEnd.x - 16, yEnd.y - 6);
 
-    // Base pivot dot
     ctx.beginPath();
     ctx.arc(origin.x, origin.y, 4, 0, Math.PI * 2);
     ctx.fillStyle = '#363c46';
     ctx.fill();
 
-    // Rapid travel moves (dashed)
+    // Rapid moves
     if (rapids.length > 0) {
       ctx.save();
       ctx.setLineDash([4, 4]);
@@ -314,7 +413,7 @@ export function CadCanvas(props: CadCanvasProps) {
       }
     }
 
-    // Transform bounding box, handles & live mm dimension callouts
+    // Bounding box & dimensions
     if (hasSource) {
       const { corners, rotHandle, scaleHandle } = getBoxGeometry();
       const sCorners = corners.map((c) => worldToScreen(c.x, c.y));
@@ -336,11 +435,7 @@ export function CadCanvas(props: CadCanvasProps) {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Dimension callouts (W × H mm)
       if (showDimensions) {
-        const wText = `${transform.width.toFixed(1)} mm`;
-        const hText = `${transform.height.toFixed(1)} mm`;
-        ctx.font = '10px ui-monospace, monospace';
         const bottomMid = {
           x: (sCorners[0].x + sCorners[3].x) * 0.5,
           y: (sCorners[0].y + sCorners[3].y) * 0.5,
@@ -349,24 +444,10 @@ export function CadCanvas(props: CadCanvasProps) {
           x: (sCorners[2].x + sCorners[3].x) * 0.5,
           y: (sCorners[2].y + sCorners[3].y) * 0.5,
         };
-
-        const drawLabel = (text: string, x: number, y: number) => {
-          const tw = ctx.measureText(text).width + 8;
-          ctx.fillStyle = '#141619';
-          ctx.fillRect(x - tw * 0.5, y - 7, tw, 14);
-          ctx.strokeStyle = '#363c46';
-          ctx.strokeRect(x - tw * 0.5, y - 7, tw, 14);
-          ctx.fillStyle = '#f59e0b';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(text, x, y + 0.5);
-        };
-
-        drawLabel(wText, bottomMid.x, bottomMid.y + 13);
-        drawLabel(hText, sideMid.x + 30, sideMid.y);
+        drawEdgeTag(`${transform.width.toFixed(1)} mm`, bottomMid.x, bottomMid.y + 13, '#f59e0b');
+        drawEdgeTag(`${transform.height.toFixed(1)} mm`, sideMid.x + 30, sideMid.y, '#f59e0b');
       }
 
-      // Rotation stem & handle
       ctx.beginPath();
       ctx.moveTo(topMid.x, topMid.y);
       ctx.lineTo(sRot.x, sRot.y);
@@ -379,7 +460,6 @@ export function CadCanvas(props: CadCanvasProps) {
       ctx.strokeStyle = '#f59e0b';
       ctx.stroke();
 
-      // Scale corner handle
       ctx.fillStyle = '#f59e0b';
       ctx.fillRect(sScale.x - 4, sScale.y - 4, 8, 8);
       ctx.restore();
@@ -455,6 +535,11 @@ export function CadCanvas(props: CadCanvasProps) {
       return;
     }
 
+    if (e.button === 0 && pickMode) {
+      addProbePoint(screenToWorld(sx, sy));
+      return;
+    }
+
     if (e.button === 0 && hasSource) {
       const w = screenToWorld(sx, sy);
       const { rotHandle, scaleHandle } = getBoxGeometry();
@@ -463,7 +548,6 @@ export function CadCanvas(props: CadCanvasProps) {
 
       if (Math.hypot(sx - sRot.x, sy - sRot.y) <= 9) {
         e.currentTarget.setPointerCapture(e.pointerId);
-        // Angle in screen-right/up coordinates: (dx = -(w.y - y), dy = w.x - x)
         dragRef.current = {
           kind: 'rotate',
           startAngle: Math.atan2(w.x - transform.x, -(w.y - transform.y)),
@@ -540,7 +624,6 @@ export function CadCanvas(props: CadCanvasProps) {
     dragRef.current = { kind: 'none' };
   };
 
-  // Scale bar calculation (~70px wide nice round mm number)
   const rawBarMm = 70 / view.scale;
   const barMm =
     rawBarMm <= 5 ? 5 : rawBarMm <= 12 ? 10 : rawBarMm <= 25 ? 20 : rawBarMm <= 60 ? 50 : 100;
@@ -566,7 +649,7 @@ export function CadCanvas(props: CadCanvasProps) {
     >
       <canvas
         ref={canvasRef}
-        className="w-full h-full block cursor-crosshair"
+        className={`w-full h-full block ${pickMode ? 'cursor-cell' : 'cursor-crosshair'}`}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -575,7 +658,130 @@ export function CadCanvas(props: CadCanvasProps) {
         onContextMenu={(e) => e.preventDefault()}
       />
 
-      {/* Minimal overlay readouts + physical scale bar */}
+      {/* Top-right compact Sheet / Teach-by-Points toolbar */}
+      <div className="absolute top-2 right-2 flex flex-col items-end gap-1">
+        <div className="flex items-center gap-1">
+          {hasSource && paper.preset !== 'none' && (
+            <button
+              type="button"
+              onClick={onFitToSheet}
+              className="h-[24px] px-2 flex items-center gap-1 bg-[#141619] hover:bg-[#1c1f24] border border-[#262a31] rounded-[3px] text-[10px] text-[#e5e7eb]"
+              title={t.fitToSheet}
+            >
+              <Scan className="w-3 h-3 text-[#f59e0b]" strokeWidth={1.5} />
+              {t.fitToSheet}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setSheetBarOpen((v) => !v)}
+            className={`h-[24px] px-2 flex items-center gap-1 border rounded-[3px] text-[10px] ${
+              sheetBarOpen || pickMode
+                ? 'bg-[#1c1f24] border-[#f59e0b] text-[#f59e0b]'
+                : 'bg-[#141619] hover:bg-[#1c1f24] border-[#262a31] text-[#8b929e] hover:text-[#e5e7eb]'
+            }`}
+          >
+            <Crosshair className="w-3 h-3" strokeWidth={1.5} />
+            {t.sheetBtn}
+          </button>
+        </div>
+
+        {sheetBarOpen && (
+          <div className="bg-[#141619]/95 border border-[#363c46] rounded-[3px] p-1.5 flex flex-col gap-1.5 min-w-[230px]">
+            {/* Quick rotate for preset sheets */}
+            {paper.preset !== 'none' && paper.preset !== 'polygon' && (
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] text-[#8b929e]">{t.paperAngle}</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPaperChange({ ...paper, angleDeg: paper.angleDeg - 15 })
+                    }
+                    className="h-[22px] w-[24px] flex items-center justify-center bg-[#1c1f24] border border-[#262a31] rounded-[2px] text-[#e5e7eb]"
+                  >
+                    <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+                  </button>
+                  <input
+                    type="number"
+                    step="5"
+                    value={paper.angleDeg}
+                    onChange={(e) =>
+                      onPaperChange({ ...paper, angleDeg: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-[46px] h-[22px] bg-[#0d0e10] border border-[#262a31] rounded-[2px] px-1 font-mono tabular-nums text-[10px] text-[#e5e7eb] text-center"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPaperChange({ ...paper, angleDeg: paper.angleDeg + 15 })
+                    }
+                    className="h-[22px] w-[24px] flex items-center justify-center bg-[#1c1f24] border border-[#262a31] rounded-[2px] text-[#e5e7eb]"
+                  >
+                    <RotateCw className="w-3 h-3" strokeWidth={1.5} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Teach / Probe custom polygon points */}
+            <div className="flex items-center gap-1 flex-wrap">
+              <button
+                type="button"
+                onClick={() => addProbePoint({ x: pose.x, y: pose.y })}
+                className="h-[22px] px-1.5 flex items-center gap-1 bg-[#f59e0b]/15 hover:bg-[#f59e0b]/25 border border-[#f59e0b] rounded-[2px] text-[10px] text-[#f59e0b]"
+              >
+                <Crosshair className="w-3 h-3" strokeWidth={1.5} />
+                {t.addPosePt}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPickMode((v) => !v)}
+                className={`h-[22px] px-1.5 flex items-center gap-1 border rounded-[2px] text-[10px] ${
+                  pickMode
+                    ? 'bg-[#f59e0b] text-[#0d0e10] border-[#f59e0b] font-semibold'
+                    : 'bg-[#1c1f24] text-[#e5e7eb] border-[#262a31]'
+                }`}
+              >
+                <MousePointerClick className="w-3 h-3" strokeWidth={1.5} />
+                {t.pickMode}
+              </button>
+              <button
+                type="button"
+                disabled={paper.customPoints.length === 0}
+                onClick={() =>
+                  onPaperChange({
+                    ...paper,
+                    customPoints: paper.customPoints.slice(0, -1),
+                  })
+                }
+                className="h-[22px] w-[22px] flex items-center justify-center bg-[#1c1f24] border border-[#262a31] rounded-[2px] text-[#8b929e] hover:text-[#e5e7eb] disabled:opacity-35"
+                title={t.undoPt}
+              >
+                <Undo2 className="w-3 h-3" strokeWidth={1.5} />
+              </button>
+              <button
+                type="button"
+                disabled={paper.customPoints.length === 0}
+                onClick={() => {
+                  setPickMode(false);
+                  onPaperChange({ ...paper, preset: 'a5', customPoints: [] });
+                }}
+                className="h-[22px] w-[22px] flex items-center justify-center bg-[#1c1f24] border border-[#262a31] rounded-[2px] text-[#8b929e] hover:text-[#dc2626] disabled:opacity-35"
+                title={t.clearPts}
+              >
+                <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+              </button>
+            </div>
+
+            <div className="text-[9px] text-[#8b929e] leading-snug">
+              {t.probeHint.replace('{n}', String(paper.customPoints.length))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom overlays */}
       <div className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-2.5 bg-[#141619]/90 border border-[#262a31] rounded-[3px] px-2 py-0.5 font-mono tabular-nums text-[11px] text-[#8b929e]">
         <span>X {cursorWorld.x.toFixed(1)}</span>
         <span>Y {cursorWorld.y.toFixed(1)} mm</span>
@@ -598,7 +804,7 @@ export function CadCanvas(props: CadCanvasProps) {
         {t.fitView}
       </button>
 
-      {!hasSource && (
+      {!hasSource && !sheetBarOpen && (
         <div className="pointer-events-none absolute top-2 left-2 bg-[#141619]/90 border border-[#262a31] rounded-[3px] px-2 py-1 text-[10px] text-[#8b929e]">
           {t.canvasHint}
         </div>

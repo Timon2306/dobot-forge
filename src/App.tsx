@@ -52,6 +52,8 @@ const INITIAL_PAPER: PaperOverlayConfig = {
   heightMm: 148,
   centerX: 225,
   centerY: 0,
+  angleDeg: 0,
+  customPoints: [],
 };
 
 const INITIAL_IMAGE_CFG: ImageTraceConfig = {
@@ -377,6 +379,43 @@ export function App() {
     );
   };
 
+  const handleFitToSheet = () => {
+    if (!source || paper.preset === 'none') return;
+    let cx = paper.centerX;
+    let cy = paper.centerY;
+    let sheetW = paper.widthMm;
+    let sheetH = paper.heightMm;
+    let angle = paper.angleDeg;
+
+    if (paper.preset === 'polygon' && paper.customPoints.length >= 2) {
+      const xs = paper.customPoints.map((p) => p.x);
+      const ys = paper.customPoints.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      cx = (minX + maxX) * 0.5;
+      cy = (minY + maxY) * 0.5;
+      sheetH = Math.max(10, maxX - minX);
+      sheetW = Math.max(10, maxY - minY);
+      angle = 0;
+    }
+
+    const pad = 0.85;
+    const scale = Math.min(
+      (sheetW * pad) / Math.max(0.001, source.bounds.width),
+      (sheetH * pad) / Math.max(0.001, source.bounds.height),
+    );
+    setTransform({
+      x: Number(cx.toFixed(1)),
+      y: Number(cy.toFixed(1)),
+      width: Number((source.bounds.width * scale).toFixed(2)),
+      height: Number((source.bounds.height * scale).toFixed(2)),
+      angleDeg: angle,
+      lockAspect: true,
+    });
+  };
+
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#141619] text-[#e5e7eb]">
       <TopBar
@@ -451,12 +490,14 @@ export function App() {
               t={t}
               workspace={workspace}
               paper={paper}
+              onPaperChange={setPaper}
               showDimensions={showDimensions}
               segments={toolpath.segments}
               rapids={toolpath.rapids}
               hasSource={source !== null}
               transform={transform}
               onTransformChange={setTransform}
+              onFitToSheet={handleFitToSheet}
               pose={pose}
               laserActive={queueStatus.laserActive}
               activeSegment={
