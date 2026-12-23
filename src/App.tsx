@@ -254,8 +254,37 @@ export function App() {
     }
   }, [sourceMode, textSource]);
 
+  const [jobStartMs, setJobStartMs] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
   const { pose, alarms, queueStatus, jobProgress, packets, clearPackets } =
     useDobotTelemetry(logPaused);
+
+  const isJobLocked =
+    queueStatus.jobState === 'running' || queueStatus.jobState === 'paused';
+
+  useEffect(() => {
+    if (queueStatus.jobState === 'running' && jobStartMs === null) {
+      setJobStartMs(Date.now());
+    } else if (
+      queueStatus.jobState === 'idle' ||
+      queueStatus.jobState === 'completed' ||
+      queueStatus.jobState === 'stopped' ||
+      queueStatus.jobState === 'estopped' ||
+      queueStatus.jobState === 'error'
+    ) {
+      setJobStartMs(null);
+    }
+  }, [queueStatus.jobState, jobStartMs]);
+
+  useEffect(() => {
+    if (!isJobLocked) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [isJobLocked]);
+
+  const elapsedSeconds =
+    jobStartMs !== null ? Math.max(0, (nowMs - jobStartMs) / 1000) : null;
 
   const effectiveStatus: ConnectionStatus = {
     connected: queueStatus.connected || connStatus.connected,
@@ -427,6 +456,7 @@ export function App() {
       };
     }
     const effectiveSpeed = Math.max(10, (motion.xyzVel * motion.velocityRatio) / 100);
+    const effectiveAccel = Math.max(40, (motion.xyzAcc * motion.accelerationRatio) / 100);
     return buildToolpath({
       sourcePolylines: source.polylines,
       sourceBounds: source.bounds,
@@ -439,10 +469,11 @@ export function App() {
       zPlane: paper.autoLevelZ ? zPlane : null,
       laser: laserConfig,
       cutSpeedMmS: effectiveSpeed,
+      accelMmS2: effectiveAccel,
       startPos: { x: pose.x, y: pose.y },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, transform, hatchConfig, optimizePath, workspace, tool, zCal, paper.autoLevelZ, zPlane, laserConfig, motion.xyzVel, motion.velocityRatio]);
+  }, [source, transform, hatchConfig, optimizePath, workspace, tool, zCal, paper.autoLevelZ, zPlane, laserConfig, motion.xyzVel, motion.velocityRatio, motion.xyzAcc, motion.accelerationRatio]);
 
   const handleConnect = async () => {
     setActiveError(null);
@@ -476,6 +507,8 @@ export function App() {
 
   const handleStartJob = () => {
     if (toolpath.commands.length === 0 || toolpath.stats.oobSegmentCount > 0) return;
+    setJobStartMs(Date.now());
+    setNowMs(Date.now());
     const isPwm = tool === 'laser' && laserConfig.mode === 'pwm';
     void runAction(() =>
       tauriApi.startJob(
@@ -603,6 +636,7 @@ export function App() {
               segments={toolpath.segments}
               rapids={toolpath.rapids}
               hasSource={source !== null}
+              locked={isJobLocked}
               transform={transform}
               onTransformChange={setTransform}
               onFitToSheet={handleFitToSheet}
@@ -671,6 +705,7 @@ export function App() {
             stats={toolpath.stats}
             queueStatus={queueStatus}
             jobProgress={jobProgress}
+            elapsedSeconds={elapsedSeconds}
             onStartJob={handleStartJob}
             onPauseJob={() => void runAction(() => tauriApi.pauseJob())}
             onResumeJob={() => void runAction(() => tauriApi.resumeJob())}

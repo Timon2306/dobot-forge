@@ -34,6 +34,7 @@ interface CadCanvasProps {
   segments: WorldSegment[];
   rapids: RapidMove[];
   hasSource: boolean;
+  locked: boolean;
   transform: Transform2D;
   onTransformChange: (next: Transform2D) => void;
   onFitToSheet: () => void;
@@ -67,6 +68,7 @@ export function CadCanvas(props: CadCanvasProps) {
     segments,
     rapids,
     hasSource,
+    locked,
     transform,
     onTransformChange,
     onFitToSheet,
@@ -435,7 +437,7 @@ export function CadCanvas(props: CadCanvasProps) {
 
       ctx.save();
       ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = '#6b7280';
+      ctx.strokeStyle = locked ? '#363c46' : '#6b7280';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(sCorners[0].x, sCorners[0].y);
@@ -453,24 +455,27 @@ export function CadCanvas(props: CadCanvasProps) {
           x: (sCorners[2].x + sCorners[3].x) * 0.5,
           y: (sCorners[2].y + sCorners[3].y) * 0.5,
         };
-        drawEdgeTag(`${transform.width.toFixed(1)} mm`, bottomMid.x, bottomMid.y + 13, '#f59e0b');
-        drawEdgeTag(`${transform.height.toFixed(1)} mm`, sideMid.x + 30, sideMid.y, '#f59e0b');
+        const dimCol = locked ? '#8b929e' : '#f59e0b';
+        drawEdgeTag(`${transform.width.toFixed(1)} mm`, bottomMid.x, bottomMid.y + 13, dimCol);
+        drawEdgeTag(`${transform.height.toFixed(1)} mm`, sideMid.x + 30, sideMid.y, dimCol);
       }
 
-      ctx.beginPath();
-      ctx.moveTo(topMid.x, topMid.y);
-      ctx.lineTo(sRot.x, sRot.y);
-      ctx.strokeStyle = '#6b7280';
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(sRot.x, sRot.y, 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#141619';
-      ctx.fill();
-      ctx.strokeStyle = '#f59e0b';
-      ctx.stroke();
+      if (!locked) {
+        ctx.beginPath();
+        ctx.moveTo(topMid.x, topMid.y);
+        ctx.lineTo(sRot.x, sRot.y);
+        ctx.strokeStyle = '#6b7280';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(sRot.x, sRot.y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#141619';
+        ctx.fill();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.stroke();
 
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(sScale.x - 4, sScale.y - 4, 8, 8);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(sScale.x - 4, sScale.y - 4, 8, 8);
+      }
       ctx.restore();
     }
 
@@ -504,6 +509,7 @@ export function CadCanvas(props: CadCanvasProps) {
     segments,
     rapids,
     hasSource,
+    locked,
     transform,
     pose,
     laserActive,
@@ -549,7 +555,7 @@ export function CadCanvas(props: CadCanvasProps) {
       return;
     }
 
-    if (e.button === 0 && hasSource) {
+    if (e.button === 0 && hasSource && !locked) {
       const w = screenToWorld(sx, sy);
       const { rotHandle, scaleHandle } = getBoxGeometry();
       const sRot = worldToScreen(rotHandle.x, rotHandle.y);
@@ -652,6 +658,7 @@ export function CadCanvas(props: CadCanvasProps) {
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
+        if (locked) return;
         const f = e.dataTransfer.files?.[0];
         if (f) onFileDrop(f);
       }}

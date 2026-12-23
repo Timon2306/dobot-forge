@@ -125,6 +125,9 @@ const dict = {
     resume: 'Дальше',
     stop: 'Стоп',
     oobBlocked: 'Старт заблокирован: сегменты выходят за рабочую зону ({n}).',
+    lockedRunning: 'Объект заблокирован во время выполнения',
+    etaLabel: 'Осталось',
+    elapsedLabel: 'Прошло',
 
     consoleTitle: 'Монитор пакетов TX/RX',
     noPackets: 'Пакетов пока нет.',
@@ -309,6 +312,9 @@ const dict = {
     resume: 'Resume',
     stop: 'Stop',
     oobBlocked: 'Start blocked: {n} segment(s) outside workspace.',
+    lockedRunning: 'Object locked while job is running',
+    etaLabel: 'ETA',
+    elapsedLabel: 'Elapsed',
 
     consoleTitle: 'TX/RX Packet Monitor',
     noPackets: 'No packets captured.',

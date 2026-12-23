@@ -62,6 +62,7 @@ export function buildToolpath(opts: {
   zPlane?: ZPlane | null;
   laser: LaserConfig;
   cutSpeedMmS: number;
+  accelMmS2?: number;
   startPos: Point2D;
 }): BuiltToolpath {
   const baseWorld = transformPolylinesToWorld(
@@ -120,17 +121,55 @@ export function buildToolpath(opts: {
     });
   });
 
-  // Estimate execution time
+  // Realistic Dobot Magician execution time estimator.
+  // Models trapezoidal/triangular accel-decel per MOVL_XYZ segment plus firmware corner/command overhead.
   const cutSpeed = Math.max(10, opts.cutSpeedMmS);
-  const rapidSpeed = Math.max(40, cutSpeed * 1.6);
-  const penLiftTime = opts.tool === 'pen' ? segments.length * 0.25 : 0;
-  const estimatedSeconds = cutLengthMm / cutSpeed + rapidLengthMm / rapidSpeed + penLiftTime;
+  const rapidSpeed = Math.max(25, cutSpeed * 1.35);
+  const effAccel = Math.max(40, opts.accelMmS2 ?? cutSpeed * 1.5);
+  const penLift = Math.max(1, opts.zCal.penLiftZ);
+
+  const moveTime = (dist: number, vMax: number, a: number): number => {
+    if (dist <= 0.001) return 0;
+    const rampDist = (vMax * vMax) / a;
+    if (dist < rampDist) {
+      // Triangular profile (never reaches cruise velocity on short segments)
+      return 2 * Math.sqrt(dist / a);
+    }
+    return dist / vMax + vMax / a;
+  };
+
+  let estimatedSeconds = 0;
+  let estPos: Point2D = opts.startPos;
+
+  for (const seg of segments) {
+    const startPt = seg.points[0];
+    const rapidDist = Math.hypot(startPt.x - estPos.x, startPt.y - estPos.y);
+    if (rapidDist > 0.1) {
+      estimatedSeconds += moveTime(rapidDist, rapidSpeed, effAccel) + 0.08;
+    }
+
+    if (opts.tool === 'pen') {
+      // Plunge + lift Z moves with stop/dwell overhead inside Dobot firmware
+      estimatedSeconds += 2 * moveTime(penLift, Math.min(45, rapidSpeed), effAccel) + 0.38;
+    } else {
+      // Laser ON/OFF queued toggle overhead
+      estimatedSeconds += 0.12;
+    }
+
+    for (let i = 0; i < seg.points.length - 1; i++) {
+      const a = seg.points[i];
+      const b = seg.points[i + 1];
+      const d = Math.hypot(b.x - a.x, b.y - a.y);
+      // Firmware stop-and-go / corner blending overhead per queued MOVL_XYZ point
+      estimatedSeconds += moveTime(d, cutSpeed, effAccel) + 0.055;
+    }
+    estPos = seg.points[seg.points.length - 1];
+  }
 
   // Generate Dobot queue commands
   const commands: JobCommand[] = [];
   const zAt = (x: number, y: number) =>
     opts.zPlane ? Number(evalZPlane(opts.zPlane, x, y).toFixed(3)) : opts.zCal.workZ;
-  const penLift = Math.max(1, opts.zCal.penLiftZ);
   const travelZ = (x: number, y: number) =>
     opts.tool === 'laser' && opts.laser.safeTravelZEnabled
       ? opts.laser.safeTravelZ

@@ -63,6 +63,7 @@ interface RightPanelProps {
   stats: ToolpathStats;
   queueStatus: QueueStatusEvent;
   jobProgress: JobProgressEvent;
+  elapsedSeconds: number | null;
   onStartJob: () => void;
   onPauseJob: () => void;
   onResumeJob: () => void;
@@ -111,6 +112,7 @@ export function RightPanel(props: RightPanelProps) {
     stats,
     queueStatus,
     jobProgress,
+    elapsedSeconds,
     onStartJob,
     onPauseJob,
     onResumeJob,
@@ -122,7 +124,17 @@ export function RightPanel(props: RightPanelProps) {
 
   const isRunning = queueStatus.jobState === 'running';
   const isPaused = queueStatus.jobState === 'paused';
+  const isLocked = isRunning || isPaused;
   const hasOob = stats.oobSegmentCount > 0;
+
+  // Dynamic ETA once enough commands have finished during a live run
+  const dynamicEtaSeconds =
+    elapsedSeconds !== null &&
+    jobProgress.completedCommands >= 4 &&
+    jobProgress.totalCommands > jobProgress.completedCommands
+      ? (elapsedSeconds / jobProgress.completedCommands) *
+        (jobProgress.totalCommands - jobProgress.completedCommands)
+      : null;
   const canStart =
     connected &&
     !estopped &&
@@ -159,6 +171,8 @@ export function RightPanel(props: RightPanelProps) {
 
   return (
     <aside className="w-[310px] shrink-0 bg-[#141619] border-l border-[#262a31] flex flex-col overflow-y-auto select-none">
+      {/* Lock editable controls while a job is running or paused */}
+      <fieldset disabled={isLocked} className="contents disabled:opacity-60">
       {/* Source Mode Switcher: File | Text */}
       <section className="p-2.5 border-b border-[#262a31] space-y-2">
         <div className="flex items-center justify-between gap-2">
@@ -771,6 +785,14 @@ export function RightPanel(props: RightPanelProps) {
           )}
         </div>
       </section>
+      </fieldset>
+
+      {isLocked && (
+        <div className="mx-2.5 mt-2 px-2 py-1 bg-[#f59e0b]/10 border border-[#f59e0b]/50 rounded-[3px] text-[10px] text-[#f59e0b] flex items-center gap-1.5">
+          <Lock className="w-3 h-3 shrink-0" strokeWidth={1.5} />
+          <span>{t.lockedRunning}</span>
+        </div>
+      )}
 
       {/* Stats */}
       <section className="p-2.5 border-b border-[#262a31]">
@@ -832,6 +854,19 @@ export function RightPanel(props: RightPanelProps) {
             {jobProgress.completedCommands}/{jobProgress.totalCommands} ({progressPct.toFixed(0)}%)
           </span>
         </div>
+
+        {elapsedSeconds !== null && (isRunning || isPaused) && (
+          <div className="flex items-center justify-between font-mono tabular-nums text-[10px] text-[#8b929e]">
+            <span>
+              {t.elapsedLabel}: {formatDuration(elapsedSeconds)}
+            </span>
+            {dynamicEtaSeconds !== null && (
+              <span className="text-[#f59e0b]">
+                {t.etaLabel}: {formatDuration(dynamicEtaSeconds)}
+              </span>
+            )}
+          </div>
+        )}
 
         {hasOob && (
           <div className="px-2 py-1 bg-[#dc2626]/15 border border-[#dc2626] rounded-[3px] text-[10px] text-[#f87171]">

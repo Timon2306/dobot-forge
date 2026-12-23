@@ -1,6 +1,6 @@
 [package]
 name = "dobot-forge"
-version = "0.1.0"
+version = "0.1.1"
 description = "Native desktop controller for Dobot Magician (Linux AppImage / Tauri v2)"
 authors = ["dobot-forge contributors"]
 edition = "2021"
