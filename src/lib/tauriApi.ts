@@ -82,4 +82,6 @@ export const tauriApi = {
     invoke<[UserFontInfo, UserFontInfo[]]>('save_user_font', { fileName, bytes }),
   readUserFont: (fileName: string) => invoke<number[]>('read_user_font', { fileName }),
   deleteUserFont: (fileName: string) => invoke<UserFontInfo[]>('delete_user_font', { fileName }),
+  saveAutosave: (json: string) => invoke<void>('save_autosave', { json }),
+  loadAutosave: () => invoke<string | null>('load_autosave'),
 };

@@ -49,6 +49,8 @@ pub fn run() {
             commands::save_user_font,
             commands::read_user_font,
             commands::delete_user_font,
+            commands::save_autosave,
+            commands::load_autosave,
         ])
         .run(tauri::generate_context!())
         .expect("error while running dobot-forge");

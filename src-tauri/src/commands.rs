@@ -250,3 +250,31 @@ pub fn read_user_font(app: AppHandle, file_name: String) -> Result<Vec<u8>, Stri
 pub fn delete_user_font(app: AppHandle, file_name: String) -> Result<Vec<UserFontInfo>, String> {
     fonts::delete_user_font(&app, file_name)
 }
+
+#[tauri::command]
+pub fn save_autosave(app: AppHandle, json: String) -> Result<(), String> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("failed to resolve app data dir: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("failed to create app data dir: {e}"))?;
+    std::fs::write(dir.join("autosave.dfg"), json)
+        .map_err(|e| format!("failed to write autosave: {e}"))
+}
+
+#[tauri::command]
+pub fn load_autosave(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("failed to resolve app data dir: {e}"))?;
+    let path = dir.join("autosave.dfg");
+    if !path.exists() {
+        return Ok(None);
+    }
+    let data = std::fs::read_to_string(&path)
+        .map_err(|e| format!("failed to read autosave: {e}"))?;
+    Ok(Some(data))
+}

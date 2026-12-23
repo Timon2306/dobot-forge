@@ -200,6 +200,7 @@ export function App() {
   const [items, setItems] = useState<SceneItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const clipboardRef = useRef<SceneItem | null>(null);
+  const autosaveLoadedRef = useRef(false);
 
   const [sourceMode, setSourceMode] = useState<SourceMode>('file');
   const [rawFileText, setRawFileText] = useState<{ text: string; name: string } | null>(null);
@@ -546,6 +547,63 @@ export function App() {
   useEffect(() => {
     void refreshPorts();
   }, [refreshPorts]);
+
+  // Restore last session automatically on startup
+  useEffect(() => {
+    void tauriApi
+      .loadAutosave()
+      .then((raw) => {
+        if (!raw) return;
+        const data = JSON.parse(raw) as {
+          format?: string;
+          items?: SceneItem[];
+          paper?: PaperOverlayConfig;
+          workspace?: WorkspaceConfig;
+          tool?: ToolType;
+          zCal?: ZCalibration;
+          laserConfig?: LaserConfig;
+          motion?: MotionParams;
+          optimizePath?: boolean;
+        };
+        if (data.format !== 'dobot-forge-project') return;
+        if (Array.isArray(data.items) && data.items.length > 0) {
+          setItems(data.items);
+          setSelectedId(data.items[0].id);
+        }
+        if (data.paper) setPaper({ ...INITIAL_PAPER, ...data.paper });
+        if (data.workspace) setWorkspace(data.workspace);
+        if (data.tool) setTool(data.tool);
+        if (data.zCal) setZCal(data.zCal);
+        if (data.laserConfig) setLaserConfig(data.laserConfig);
+        if (data.motion) setMotion(data.motion);
+        if (typeof data.optimizePath === 'boolean') setOptimizePath(data.optimizePath);
+      })
+      .catch(() => {})
+      .finally(() => {
+        autosaveLoadedRef.current = true;
+      });
+  }, []);
+
+  // Debounced autosave of current session to <app_data_dir>/autosave.dfg
+  useEffect(() => {
+    if (!autosaveLoadedRef.current) return;
+    const timer = window.setTimeout(() => {
+      const payload = {
+        format: 'dobot-forge-project',
+        version: 1,
+        items,
+        paper,
+        workspace,
+        tool,
+        zCal,
+        laserConfig,
+        motion,
+        optimizePath,
+      };
+      void tauriApi.saveAutosave(JSON.stringify(payload)).catch(() => {});
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [items, paper, workspace, tool, zCal, laserConfig, motion, optimizePath]);
 
   // Suppress native browser/WebView2 right-click menu outside text inputs
   useEffect(() => {
