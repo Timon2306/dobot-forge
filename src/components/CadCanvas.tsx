@@ -14,14 +14,15 @@ import {
 import type { ZPlane } from '../lib/bedLeveling';
 import type { Translator } from '../lib/i18n';
 import type { Pose } from '../types/dobot';
+import type { WorldSegmentWithOwner } from '../lib/toolpathGenerator';
 import type {
   PaperOverlayConfig,
   Point2D,
   ProbePoint,
   RapidMove,
+  SceneItem,
   Transform2D,
   WorkspaceConfig,
-  WorldSegment,
 } from '../types/geometry';
 
 interface CadCanvasProps {
@@ -31,7 +32,10 @@ interface CadCanvasProps {
   onPaperChange: (next: PaperOverlayConfig) => void;
   zPlane: ZPlane | null;
   showDimensions: boolean;
-  segments: WorldSegment[];
+  items: SceneItem[];
+  selectedId: string | null;
+  onSelectItem: (id: string | null) => void;
+  segments: WorldSegmentWithOwner[];
   rapids: RapidMove[];
   hasSource: boolean;
   locked: boolean;
@@ -65,6 +69,9 @@ export function CadCanvas(props: CadCanvasProps) {
     onPaperChange,
     zPlane,
     showDimensions,
+    items,
+    selectedId,
+    onSelectItem,
     segments,
     rapids,
     hasSource,
@@ -400,6 +407,7 @@ export function CadCanvas(props: CadCanvasProps) {
     // Toolpath segments
     for (const seg of segments) {
       const done = activeSegment !== null && seg.index <= activeSegment;
+      const isSel = selectedId !== null && seg.itemId === selectedId;
       for (let i = 0; i < seg.points.length - 1; i++) {
         const a = worldToScreen(seg.points[i].x, seg.points[i].y);
         const b = worldToScreen(seg.points[i + 1].x, seg.points[i + 1].y);
@@ -414,11 +422,11 @@ export function CadCanvas(props: CadCanvasProps) {
           ctx.strokeStyle = '#16a34a';
           ctx.lineWidth = seg.source === 'hatch' ? 1.1 : 1.7;
         } else if (seg.source === 'hatch') {
-          ctx.strokeStyle = '#b47408';
+          ctx.strokeStyle = isSel ? '#d98a0b' : '#8a5d0c';
           ctx.lineWidth = 1;
         } else {
-          ctx.strokeStyle = '#f59e0b';
-          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = isSel ? '#f59e0b' : '#b87a14';
+          ctx.lineWidth = isSel ? 1.55 : 1.25;
         }
         ctx.stroke();
       }
@@ -506,6 +514,8 @@ export function CadCanvas(props: CadCanvasProps) {
     workspace,
     paper,
     showDimensions,
+    items,
+    selectedId,
     segments,
     rapids,
     hasSource,
@@ -555,42 +565,59 @@ export function CadCanvas(props: CadCanvasProps) {
       return;
     }
 
-    if (e.button === 0 && hasSource && !locked) {
+    if (e.button === 0 && !locked) {
       const w = screenToWorld(sx, sy);
-      const { rotHandle, scaleHandle } = getBoxGeometry();
-      const sRot = worldToScreen(rotHandle.x, rotHandle.y);
-      const sScale = worldToScreen(scaleHandle.x, scaleHandle.y);
 
-      if (Math.hypot(sx - sRot.x, sy - sRot.y) <= 9) {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        dragRef.current = {
-          kind: 'rotate',
-          startAngle: Math.atan2(w.x - transform.x, -(w.y - transform.y)),
-          origAngle: transform.angleDeg,
-        };
-        return;
+      // 1. Check handles on currently selected item first
+      if (hasSource && selectedId) {
+        const { rotHandle, scaleHandle } = getBoxGeometry();
+        const sRot = worldToScreen(rotHandle.x, rotHandle.y);
+        const sScale = worldToScreen(scaleHandle.x, scaleHandle.y);
+
+        if (Math.hypot(sx - sRot.x, sy - sRot.y) <= 9) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          dragRef.current = {
+            kind: 'rotate',
+            startAngle: Math.atan2(w.x - transform.x, -(w.y - transform.y)),
+            origAngle: transform.angleDeg,
+          };
+          return;
+        }
+
+        if (Math.hypot(sx - sScale.x, sy - sScale.y) <= 9) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          dragRef.current = {
+            kind: 'scale',
+            startDist: Math.max(5, Math.hypot(w.x - transform.x, w.y - transform.y)),
+            origW: transform.width,
+            origH: transform.height,
+          };
+          return;
+        }
       }
 
-      if (Math.hypot(sx - sScale.x, sy - sScale.y) <= 9) {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        dragRef.current = {
-          kind: 'scale',
-          startDist: Math.max(5, Math.hypot(w.x - transform.x, w.y - transform.y)),
-          origW: transform.width,
-          origH: transform.height,
-        };
-        return;
-      }
-
-      const halfMax = Math.max(transform.width, transform.height) * 0.55;
-      if (Math.hypot(w.x - transform.x, w.y - transform.y) <= halfMax) {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        dragRef.current = {
-          kind: 'move',
-          startWorld: w,
-          origX: transform.x,
-          origY: transform.y,
-        };
+      // 2. Hit-test items (top-most first) to select & drag
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        const tr = it.transform;
+        const rad = (-tr.angleDeg * Math.PI) / 180;
+        const dx = w.x - tr.x;
+        const dy = w.y - tr.y;
+        const rx = -dy;
+        const ry = dx;
+        const lx = rx * Math.cos(rad) - ry * Math.sin(rad);
+        const ly = rx * Math.sin(rad) + ry * Math.cos(rad);
+        if (Math.abs(lx) <= tr.width * 0.55 && Math.abs(ly) <= tr.height * 0.55) {
+          onSelectItem(it.id);
+          e.currentTarget.setPointerCapture(e.pointerId);
+          dragRef.current = {
+            kind: 'move',
+            startWorld: w,
+            origX: tr.x,
+            origY: tr.y,
+          };
+          return;
+        }
       }
     }
   };

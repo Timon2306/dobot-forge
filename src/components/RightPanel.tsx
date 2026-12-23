@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import {
+  Copy,
   FileUp,
   Lock,
   Pause,
@@ -22,6 +23,7 @@ import type {
   HatchConfig,
   ImageTraceConfig,
   ImportedVectorSource,
+  SceneItem,
   TextFontStyle,
   TextVectorConfig,
   ToolpathStats,
@@ -38,6 +40,12 @@ interface RightPanelProps {
   sourceMode: SourceMode;
   onSourceModeChange: (mode: SourceMode) => void;
   source: ImportedVectorSource | null;
+  items: SceneItem[];
+  selectedId: string | null;
+  onSelectItem: (id: string) => void;
+  onDuplicateItem: (id: string) => void;
+  onDeleteItem: (id: string) => void;
+  onCommitTextItem: () => void;
   onImportFile: (file: File) => void;
   onClearSource: () => void;
   toleranceMm: number;
@@ -87,6 +95,12 @@ export function RightPanel(props: RightPanelProps) {
     sourceMode,
     onSourceModeChange,
     source,
+    items,
+    selectedId,
+    onSelectItem,
+    onDuplicateItem,
+    onDeleteItem,
+    onCommitTextItem,
     onImportFile,
     onClearSource,
     toleranceMm,
@@ -515,6 +529,14 @@ export function RightPanel(props: RightPanelProps) {
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              onClick={onCommitTextItem}
+              className="w-full h-[25px] bg-[#1c1f24] hover:bg-[#252930] border border-[#f59e0b]/70 rounded-[3px] text-[10px] font-medium text-[#f59e0b]"
+            >
+              {t.addTextItem}
+            </button>
           </div>
         )}
 
@@ -544,6 +566,55 @@ export function RightPanel(props: RightPanelProps) {
           </label>
         </div>
       </section>
+
+      {/* Multi-object scene list (Ctrl+C / Ctrl+V / Ctrl+D / Del) */}
+      {items.length > 0 && (
+        <section className="p-2 border-b border-[#262a31]">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e] mb-1">
+            {t.objectsTitle.replace('{n}', String(items.length))}
+          </div>
+          <div className="space-y-0.5 max-h-[110px] overflow-y-auto">
+            {items.map((it) => {
+              const active = it.id === selectedId;
+              return (
+                <div
+                  key={it.id}
+                  onClick={() => onSelectItem(it.id)}
+                  className={`h-[23px] px-1.5 rounded-[2px] border flex items-center justify-between gap-1 cursor-pointer ${
+                    active
+                      ? 'bg-[#f59e0b]/15 border-[#f59e0b] text-[#f59e0b]'
+                      : 'bg-[#0d0e10] border-[#262a31] text-[#e5e7eb] hover:border-[#363c46]'
+                  }`}
+                >
+                  <span className="font-mono text-[10px] truncate flex-1">{it.source.fileName}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDuplicateItem(it.id);
+                    }}
+                    className="p-0.5 text-[#8b929e] hover:text-[#f59e0b]"
+                    title={t.duplicateBtn}
+                  >
+                    <Copy className="w-3 h-3" strokeWidth={1.5} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteItem(it.id);
+                    }}
+                    className="p-0.5 text-[#8b929e] hover:text-[#dc2626]"
+                    title={t.clearFile}
+                  >
+                    <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Transform */}
       <section className="p-2.5 border-b border-[#262a31]">

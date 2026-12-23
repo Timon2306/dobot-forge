@@ -90,6 +90,13 @@ export interface TextVectorConfig {
   align: 'left' | 'center' | 'right';
 }
 
+export interface SceneItem {
+  id: string;
+  source: ImportedVectorSource;
+  transform: Transform2D;
+  hatch: HatchConfig;
+}
+
 export interface WorldSegment {
   index: number;
   points: Point2D[];

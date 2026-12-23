@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CadCanvas } from './components/CadCanvas';
 import { FirmwareView } from './components/FirmwareView';
 import { LeftPanel } from './components/LeftPanel';
@@ -21,7 +21,7 @@ import {
   parseFontBytes,
   type LoadedFont,
 } from './lib/textToVectors';
-import { buildToolpath } from './lib/toolpathGenerator';
+import { buildSceneToolpath } from './lib/toolpathGenerator';
 import { DEFAULT_WORKSPACE } from './lib/workspace';
 import type {
   ApiError,
@@ -38,6 +38,7 @@ import type {
   ImageTraceConfig,
   ImportedVectorSource,
   PaperOverlayConfig,
+  SceneItem,
   TextVectorConfig,
   Transform2D,
   WorkspaceConfig,
@@ -50,6 +51,13 @@ const INITIAL_TRANSFORM: Transform2D = {
   height: 80,
   angleDeg: 0,
   lockAspect: true,
+};
+
+const INITIAL_HATCH: HatchConfig = {
+  enabled: false,
+  stepMm: 1.0,
+  angleDeg: 45,
+  keepOutline: true,
 };
 
 const INITIAL_PAPER: PaperOverlayConfig = {
@@ -174,6 +182,13 @@ export function App() {
     zLimit: 120,
   });
 
+  // Multi-object scene state
+  const nextIdRef = useRef(1);
+  const makeId = () => `obj-${nextIdRef.current++}`;
+  const [items, setItems] = useState<SceneItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const clipboardRef = useRef<SceneItem | null>(null);
+
   const [sourceMode, setSourceMode] = useState<SourceMode>('file');
   const [rawFileText, setRawFileText] = useState<{ text: string; name: string } | null>(null);
   const [loadedImage, setLoadedImage] = useState<LoadedImage | null>(null);
@@ -188,6 +203,187 @@ export function App() {
       return null;
     }
   });
+
+  const [toleranceMm, setToleranceMm] = useState(0.25);
+  const [optimizePath, setOptimizePath] = useState(true);
+  const [jobStartMs, setJobStartMs] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const { pose, alarms, queueStatus, jobProgress, packets, clearPackets } =
+    useDobotTelemetry(logPaused);
+
+  const isJobLocked =
+    queueStatus.jobState === 'running' || queueStatus.jobState === 'paused';
+
+  useEffect(() => {
+    if (queueStatus.jobState === 'running' && jobStartMs === null) {
+      setJobStartMs(Date.now());
+    } else if (
+      queueStatus.jobState === 'idle' ||
+      queueStatus.jobState === 'completed' ||
+      queueStatus.jobState === 'stopped' ||
+      queueStatus.jobState === 'estopped' ||
+      queueStatus.jobState === 'error'
+    ) {
+      setJobStartMs(null);
+    }
+  }, [queueStatus.jobState, jobStartMs]);
+
+  useEffect(() => {
+    if (!isJobLocked) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [isJobLocked]);
+
+  const elapsedSeconds =
+    jobStartMs !== null ? Math.max(0, (nowMs - jobStartMs) / 1000) : null;
+
+  const selectedItem = useMemo(
+    () => items.find((i) => i.id === selectedId) ?? null,
+    [items, selectedId],
+  );
+
+  const source = selectedItem?.source ?? null;
+  const transform = selectedItem?.transform ?? INITIAL_TRANSFORM;
+  const hatchConfig = selectedItem?.hatch ?? INITIAL_HATCH;
+
+  const updateSelectedTransform = useCallback(
+    (next: Transform2D) => {
+      if (!selectedId || isJobLocked) return;
+      setItems((prev) =>
+        prev.map((it) => (it.id === selectedId ? { ...it, transform: next } : it)),
+      );
+    },
+    [selectedId, isJobLocked],
+  );
+
+  const updateSelectedHatch = useCallback(
+    (next: HatchConfig) => {
+      if (!selectedId || isJobLocked) return;
+      setItems((prev) =>
+        prev.map((it) => (it.id === selectedId ? { ...it, hatch: next } : it)),
+      );
+    },
+    [selectedId, isJobLocked],
+  );
+
+  const computeFitTransform = (src: ImportedVectorSource, offsetIdx = 0): Transform2D => {
+    const maxDim = Math.max(src.bounds.width, src.bounds.height, 0.001);
+    const targetMax = 75;
+    const scale = targetMax / maxDim;
+    const shift = offsetIdx * 14;
+    return {
+      x: 225 - Math.min(40, shift * 0.4),
+      y: Math.max(-70, Math.min(70, -shift * 0.6)),
+      width: Number((src.bounds.width * scale).toFixed(2)),
+      height: Number((src.bounds.height * scale).toFixed(2)),
+      angleDeg: 0,
+      lockAspect: true,
+    };
+  };
+
+  const addItemFromSource = useCallback(
+    (src: ImportedVectorSource, explicitTransform?: Transform2D, explicitHatch?: HatchConfig) => {
+      const id = makeId();
+      const newItem: SceneItem = {
+        id,
+        source: src,
+        transform: explicitTransform ?? computeFitTransform(src, items.length),
+        hatch: explicitHatch ?? { ...INITIAL_HATCH },
+      };
+      setItems((prev) => [...prev, newItem]);
+      setSelectedId(id);
+      return id;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [items.length],
+  );
+
+  const duplicateItem = useCallback(
+    (id: string) => {
+      if (isJobLocked) return;
+      setItems((prev) => {
+        const orig = prev.find((it) => it.id === id);
+        if (!orig) return prev;
+        const newId = makeId();
+        const copy: SceneItem = {
+          ...orig,
+          id: newId,
+          transform: {
+            ...orig.transform,
+            x: Number((orig.transform.x - 10).toFixed(1)),
+            y: Number((orig.transform.y - 16).toFixed(1)),
+          },
+          hatch: { ...orig.hatch },
+        };
+        setSelectedId(newId);
+        return [...prev, copy];
+      });
+    },
+    [isJobLocked],
+  );
+
+  const deleteItem = useCallback(
+    (id: string) => {
+      if (isJobLocked) return;
+      setItems((prev) => {
+        const next = prev.filter((it) => it.id !== id);
+        setSelectedId((curr) => (curr === id ? next[next.length - 1]?.id ?? null : curr));
+        return next;
+      });
+    },
+    [isJobLocked],
+  );
+
+  // Copy / Paste / Duplicate / Delete keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isJobLocked) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'c' && selectedItem) {
+        clipboardRef.current = {
+          ...selectedItem,
+          transform: { ...selectedItem.transform },
+          hatch: { ...selectedItem.hatch },
+        };
+      } else if (mod && e.key.toLowerCase() === 'v' && clipboardRef.current) {
+        e.preventDefault();
+        const base = clipboardRef.current;
+        const newId = makeId();
+        const nextTransform: Transform2D = {
+          ...base.transform,
+          x: Number((base.transform.x - 10).toFixed(1)),
+          y: Number((base.transform.y - 18).toFixed(1)),
+        };
+        // Advance clipboard offset so pressing Ctrl+V 5 times lays them out in a row
+        clipboardRef.current = { ...base, transform: nextTransform };
+        setItems((prev) => [
+          ...prev,
+          { ...base, id: newId, transform: nextTransform, hatch: { ...base.hatch } },
+        ]);
+        setSelectedId(newId);
+      } else if (mod && e.key.toLowerCase() === 'd' && selectedId) {
+        e.preventDefault();
+        duplicateItem(selectedId);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+        e.preventDefault();
+        deleteItem(selectedId);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isJobLocked, selectedItem, selectedId, duplicateItem, deleteItem]);
 
   const loadSavedFontByName = useCallback(async (fileName: string) => {
     try {
@@ -221,71 +417,6 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const [fileSource, setFileSource] = useState<ImportedVectorSource | null>(null);
-  const [toleranceMm, setToleranceMm] = useState(0.25);
-  const [optimizePath, setOptimizePath] = useState(true);
-  const [transform, setTransform] = useState<Transform2D>(INITIAL_TRANSFORM);
-  const [hatchConfig, setHatchConfig] = useState<HatchConfig>({
-    enabled: false,
-    stepMm: 1.0,
-    angleDeg: 45,
-    keepOutline: true,
-  });
-
-  const textSource = useMemo(() => {
-    if (sourceMode !== 'text') return null;
-    try {
-      return buildTextVectorSource(textConfig, customFont, toleranceMm);
-    } catch {
-      return null;
-    }
-  }, [sourceMode, textConfig, customFont, toleranceMm]);
-
-  const source = sourceMode === 'text' ? textSource : fileSource;
-
-  // Keep transform matched to physical text size when editing text
-  useEffect(() => {
-    if (sourceMode === 'text' && textSource) {
-      setTransform((prev) => ({
-        ...prev,
-        width: Number(textSource.bounds.width.toFixed(2)),
-        height: Number(textSource.bounds.height.toFixed(2)),
-      }));
-    }
-  }, [sourceMode, textSource]);
-
-  const [jobStartMs, setJobStartMs] = useState<number | null>(null);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-
-  const { pose, alarms, queueStatus, jobProgress, packets, clearPackets } =
-    useDobotTelemetry(logPaused);
-
-  const isJobLocked =
-    queueStatus.jobState === 'running' || queueStatus.jobState === 'paused';
-
-  useEffect(() => {
-    if (queueStatus.jobState === 'running' && jobStartMs === null) {
-      setJobStartMs(Date.now());
-    } else if (
-      queueStatus.jobState === 'idle' ||
-      queueStatus.jobState === 'completed' ||
-      queueStatus.jobState === 'stopped' ||
-      queueStatus.jobState === 'estopped' ||
-      queueStatus.jobState === 'error'
-    ) {
-      setJobStartMs(null);
-    }
-  }, [queueStatus.jobState, jobStartMs]);
-
-  useEffect(() => {
-    if (!isJobLocked) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [isJobLocked]);
-
-  const elapsedSeconds =
-    jobStartMs !== null ? Math.max(0, (nowMs - jobStartMs) / 1000) : null;
-
   const effectiveStatus: ConnectionStatus = {
     connected: queueStatus.connected || connStatus.connected,
     isMock: queueStatus.connected ? queueStatus.isMock : connStatus.isMock,
@@ -317,48 +448,23 @@ export function App() {
 
   useEStopHotkey(handleEStop);
 
-  const fitSourceTransform = (src: ImportedVectorSource) => {
-    const maxDim = Math.max(src.bounds.width, src.bounds.height, 0.001);
-    const targetMax = 90;
-    const scale = targetMax / maxDim;
-    setTransform({
-      x: 225,
-      y: 0,
-      width: Number((src.bounds.width * scale).toFixed(2)),
-      height: Number((src.bounds.height * scale).toFixed(2)),
-      angleDeg: 0,
-      lockAspect: true,
-    });
-  };
-
-  const parseLoadedFile = useCallback((text: string, name: string, tol: number) => {
-    try {
-      const lower = name.toLowerCase();
-      const parsed = lower.endsWith('.svg')
-        ? parseSvgToVectors(text, name, tol)
-        : parseGcodeToVectors(text, name);
-      setFileSource(parsed);
-      setActiveError(null);
-      return parsed;
-    } catch (e) {
-      setActiveError(parseApiError(e));
-      return null;
-    }
-  }, []);
-
-  // Re-trace raster image whenever sliders change
+  // Update active raster image item when sliders change
   useEffect(() => {
-    if (!loadedImage) return;
+    if (!loadedImage || !selectedId || selectedItem?.source.kind !== 'image') return;
     try {
       const traced = traceImageToVectors(loadedImage, imageConfig);
-      setFileSource(traced);
+      setItems((prev) =>
+        prev.map((it) => (it.id === selectedId ? { ...it, source: traced } : it)),
+      );
       setActiveError(null);
     } catch (e) {
       setActiveError(parseApiError(e));
     }
-  }, [loadedImage, imageConfig]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imageConfig]);
 
   const handleImportFile = async (file: File) => {
+    if (isJobLocked) return;
     const lower = file.name.toLowerCase();
     setSourceMode('file');
 
@@ -368,8 +474,7 @@ export function App() {
         const img = await loadImageFile(file);
         setLoadedImage(img);
         const traced = traceImageToVectors(img, imageConfig);
-        setFileSource(traced);
-        fitSourceTransform(traced);
+        addItemFromSource(traced);
         setActiveError(null);
       } catch (e) {
         setActiveError(parseApiError(e));
@@ -382,10 +487,37 @@ export function App() {
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
       setRawFileText({ text, name: file.name });
-      const parsed = parseLoadedFile(text, file.name, toleranceMm);
-      if (parsed) fitSourceTransform(parsed);
+      try {
+        const parsed = lower.endsWith('.svg')
+          ? parseSvgToVectors(text, file.name, toleranceMm)
+          : parseGcodeToVectors(text, file.name);
+        addItemFromSource(parsed);
+        setActiveError(null);
+      } catch (e) {
+        setActiveError(parseApiError(e));
+      }
     };
     reader.readAsText(file);
+  };
+
+  const handleCommitTextItem = () => {
+    if (isJobLocked) return;
+    try {
+      const src = buildTextVectorSource(textConfig, customFont, toleranceMm);
+      if (!src) return;
+      const tr: Transform2D = {
+        x: 225,
+        y: 0,
+        width: Number(src.bounds.width.toFixed(2)),
+        height: Number(src.bounds.height.toFixed(2)),
+        angleDeg: 0,
+        lockAspect: true,
+      };
+      addItemFromSource(src, tr);
+      setActiveError(null);
+    } catch (e) {
+      setActiveError(parseApiError(e));
+    }
   };
 
   const handleUploadFont = async (file: File) => {
@@ -432,15 +564,27 @@ export function App() {
 
   const handleToleranceChange = (tol: number) => {
     setToleranceMm(tol);
-    if (rawFileText && rawFileText.name.toLowerCase().endsWith('.svg')) {
-      parseLoadedFile(rawFileText.text, rawFileText.name, tol);
+    if (
+      rawFileText &&
+      rawFileText.name.toLowerCase().endsWith('.svg') &&
+      selectedId &&
+      selectedItem?.source.kind === 'svg'
+    ) {
+      try {
+        const parsed = parseSvgToVectors(rawFileText.text, rawFileText.name, tol);
+        setItems((prev) =>
+          prev.map((it) => (it.id === selectedId ? { ...it, source: parsed } : it)),
+        );
+      } catch {
+        // ignore invalid tolerance
+      }
     }
   };
 
   const zPlane = useMemo(() => fitZPlane(paper.customPoints), [paper.customPoints]);
 
   const toolpath = useMemo(() => {
-    if (!source) {
+    if (items.length === 0) {
       return {
         segments: [],
         rapids: [],
@@ -457,11 +601,8 @@ export function App() {
     }
     const effectiveSpeed = Math.max(10, (motion.xyzVel * motion.velocityRatio) / 100);
     const effectiveAccel = Math.max(40, (motion.xyzAcc * motion.accelerationRatio) / 100);
-    return buildToolpath({
-      sourcePolylines: source.polylines,
-      sourceBounds: source.bounds,
-      transform,
-      hatch: hatchConfig,
+    return buildSceneToolpath({
+      items,
       optimize: optimizePath,
       workspace,
       tool,
@@ -473,7 +614,7 @@ export function App() {
       startPos: { x: pose.x, y: pose.y },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, transform, hatchConfig, optimizePath, workspace, tool, zCal, paper.autoLevelZ, zPlane, laserConfig, motion.xyzVel, motion.velocityRatio, motion.xyzAcc, motion.accelerationRatio]);
+  }, [items, optimizePath, workspace, tool, zCal, paper.autoLevelZ, zPlane, laserConfig, motion.xyzVel, motion.velocityRatio, motion.xyzAcc, motion.accelerationRatio]);
 
   const handleConnect = async () => {
     setActiveError(null);
@@ -520,7 +661,7 @@ export function App() {
   };
 
   const handleFitToSheet = () => {
-    if (!source || paper.preset === 'none') return;
+    if (!selectedItem || paper.preset === 'none' || isJobLocked) return;
     let cx = paper.centerX;
     let cy = paper.centerY;
     let sheetW = paper.widthMm;
@@ -543,14 +684,14 @@ export function App() {
 
     const pad = 0.85;
     const scale = Math.min(
-      (sheetW * pad) / Math.max(0.001, source.bounds.width),
-      (sheetH * pad) / Math.max(0.001, source.bounds.height),
+      (sheetW * pad) / Math.max(0.001, selectedItem.source.bounds.width),
+      (sheetH * pad) / Math.max(0.001, selectedItem.source.bounds.height),
     );
-    setTransform({
+    updateSelectedTransform({
       x: Number(cx.toFixed(1)),
       y: Number(cy.toFixed(1)),
-      width: Number((source.bounds.width * scale).toFixed(2)),
-      height: Number((source.bounds.height * scale).toFixed(2)),
+      width: Number((selectedItem.source.bounds.width * scale).toFixed(2)),
+      height: Number((selectedItem.source.bounds.height * scale).toFixed(2)),
       angleDeg: angle,
       lockAspect: true,
     });
@@ -633,12 +774,15 @@ export function App() {
               onPaperChange={setPaper}
               zPlane={zPlane}
               showDimensions={showDimensions}
+              items={items}
+              selectedId={selectedId}
+              onSelectItem={setSelectedId}
               segments={toolpath.segments}
               rapids={toolpath.rapids}
-              hasSource={source !== null}
+              hasSource={selectedItem !== null}
               locked={isJobLocked}
               transform={transform}
-              onTransformChange={setTransform}
+              onTransformChange={updateSelectedTransform}
               onFitToSheet={handleFitToSheet}
               pose={pose}
               laserActive={queueStatus.laserActive}
@@ -670,15 +814,15 @@ export function App() {
             sourceMode={sourceMode}
             onSourceModeChange={setSourceMode}
             source={source}
+            items={items}
+            selectedId={selectedId}
+            onSelectItem={setSelectedId}
+            onDuplicateItem={duplicateItem}
+            onDeleteItem={deleteItem}
+            onCommitTextItem={handleCommitTextItem}
             onImportFile={(f) => void handleImportFile(f)}
             onClearSource={() => {
-              if (sourceMode === 'text') {
-                setTextConfig((prev) => ({ ...prev, content: '' }));
-              } else {
-                setFileSource(null);
-                setRawFileText(null);
-                setLoadedImage(null);
-              }
+              if (selectedId) deleteItem(selectedId);
             }}
             toleranceMm={toleranceMm}
             onToleranceChange={handleToleranceChange}
@@ -694,14 +838,14 @@ export function App() {
             onDeleteSavedFont={(name) => void handleDeleteSavedFont(name)}
             onUploadFont={(f) => void handleUploadFont(f)}
             transform={transform}
-            onTransformChange={setTransform}
+            onTransformChange={updateSelectedTransform}
             onCenterTransform={() =>
-              setTransform((prev) => ({ ...prev, x: 225, y: 0 }))
+              updateSelectedTransform({ ...transform, x: 225, y: 0 })
             }
             laserConfig={laserConfig}
             onLaserConfigChange={setLaserConfig}
             hatchConfig={hatchConfig}
-            onHatchConfigChange={setHatchConfig}
+            onHatchConfigChange={updateSelectedHatch}
             stats={toolpath.stats}
             queueStatus={queueStatus}
             jobProgress={jobProgress}

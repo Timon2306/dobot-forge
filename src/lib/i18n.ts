@@ -128,6 +128,11 @@ const dict = {
     lockedRunning: 'Объект заблокирован во время выполнения',
     etaLabel: 'Осталось',
     elapsedLabel: 'Прошло',
+    objectsTitle: 'Объекты ({n})',
+    duplicateBtn: 'Дублировать (Ctrl+D)',
+    copyBtn: 'Копировать (Ctrl+C)',
+    pasteBtn: 'Вставить (Ctrl+V)',
+    addTextItem: '+ Добавить текст на лист',
 
     consoleTitle: 'Монитор пакетов TX/RX',
     noPackets: 'Пакетов пока нет.',
@@ -315,6 +320,11 @@ const dict = {
     lockedRunning: 'Object locked while job is running',
     etaLabel: 'ETA',
     elapsedLabel: 'Elapsed',
+    objectsTitle: 'Objects ({n})',
+    duplicateBtn: 'Duplicate (Ctrl+D)',
+    copyBtn: 'Copy (Ctrl+C)',
+    pasteBtn: 'Paste (Ctrl+V)',
+    addTextItem: '+ Add text to sheet',
 
     consoleTitle: 'TX/RX Packet Monitor',
     noPackets: 'No packets captured.',
