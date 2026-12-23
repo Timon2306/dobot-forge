@@ -1,12 +1,15 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
   Copy,
   EyeOff,
   FileUp,
+  FolderOpen,
+  Grid2x2,
   Lock,
   Pause,
   PenTool,
   Play,
+  Save,
   Shapes,
   Square,
   Target,
@@ -51,6 +54,9 @@ interface RightPanelProps {
   onToggleSkipDraw: (id: string) => void;
   onDuplicateItem: (id: string) => void;
   onDeleteItem: (id: string) => void;
+  onGridFill: (id: string, cols: number, rows: number, gapMm: number) => void;
+  onSaveProject: () => void;
+  onOpenProject: (file: File) => void;
   onCommitTextItem: () => void;
   onAddShapeTemplate: (shapeId: string) => void;
   onImportFile: (file: File) => void;
@@ -109,6 +115,9 @@ export function RightPanel(props: RightPanelProps) {
     onToggleSkipDraw,
     onDuplicateItem,
     onDeleteItem,
+    onGridFill,
+    onSaveProject,
+    onOpenProject,
     onCommitTextItem,
     onAddShapeTemplate,
     onImportFile,
@@ -145,6 +154,11 @@ export function RightPanel(props: RightPanelProps) {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fontInputRef = useRef<HTMLInputElement>(null);
+  const projectInputRef = useRef<HTMLInputElement>(null);
+  const [gridOpen, setGridOpen] = useState(false);
+  const [gridCols, setGridCols] = useState(2);
+  const [gridRows, setGridRows] = useState(2);
+  const [gridGap, setGridGap] = useState(6);
 
   const isRunning = queueStatus.jobState === 'running';
   const isPaused = queueStatus.jobState === 'paused';
@@ -627,12 +641,109 @@ export function RightPanel(props: RightPanelProps) {
         </div>
       </section>
 
-      {/* Multi-object scene list (Ctrl+C / Ctrl+V / Ctrl+D / Del) */}
-      {items.length > 0 && (
-        <section className="p-2 border-b border-[#262a31]">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e] mb-1">
+      {/* Multi-object scene list + Project Save/Open + Grid Fill */}
+      <section className="p-2 border-b border-[#262a31] space-y-1.5">
+        <input
+          ref={projectInputRef}
+          type="file"
+          accept=".dfg,.json"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) onOpenProject(f);
+            e.target.value = '';
+          }}
+        />
+        <div className="flex items-center justify-between gap-1">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8b929e]">
             {t.objectsTitle.replace('{n}', String(items.length))}
           </div>
+          <div className="flex items-center gap-1">
+            {selectedId && (
+              <button
+                type="button"
+                onClick={() => setGridOpen((v) => !v)}
+                className={`h-[20px] px-1.5 flex items-center gap-1 border rounded-[2px] text-[10px] ${
+                  gridOpen
+                    ? 'bg-[#f59e0b]/20 border-[#f59e0b] text-[#f59e0b]'
+                    : 'bg-[#1c1f24] border-[#262a31] text-[#8b929e] hover:text-[#e5e7eb]'
+                }`}
+                title={t.gridFillBtn}
+              >
+                <Grid2x2 className="w-3 h-3" strokeWidth={1.5} />
+                {t.gridFillBtn}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => projectInputRef.current?.click()}
+              className="h-[20px] w-[20px] flex items-center justify-center bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[2px] text-[#8b929e] hover:text-[#e5e7eb]"
+              title={t.openProject}
+            >
+              <FolderOpen className="w-3 h-3" strokeWidth={1.5} />
+            </button>
+            <button
+              type="button"
+              disabled={items.length === 0}
+              onClick={onSaveProject}
+              className="h-[20px] w-[20px] flex items-center justify-center bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[2px] text-[#8b929e] hover:text-[#f59e0b] disabled:opacity-35"
+              title={t.saveProject}
+            >
+              <Save className="w-3 h-3" strokeWidth={1.5} />
+            </button>
+          </div>
+        </div>
+
+        {gridOpen && selectedId && (
+          <div className="bg-[#0d0e10] border border-[#363c46] rounded-[3px] p-1.5 grid grid-cols-4 gap-1 items-end">
+            <label className="flex flex-col gap-0.5">
+              <span className="text-[9px] text-[#8b929e]">{t.gridCols}</span>
+              <input
+                type="number"
+                min="1"
+                max="10"
+                value={gridCols}
+                onChange={(e) => setGridCols(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+                className="h-[22px] bg-[#141619] border border-[#262a31] rounded-[2px] px-1 font-mono tabular-nums text-[10px] text-[#e5e7eb]"
+              />
+            </label>
+            <label className="flex flex-col gap-0.5">
+              <span className="text-[9px] text-[#8b929e]">{t.gridRows}</span>
+              <input
+                type="number"
+                min="1"
+                max="10"
+                value={gridRows}
+                onChange={(e) => setGridRows(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+                className="h-[22px] bg-[#141619] border border-[#262a31] rounded-[2px] px-1 font-mono tabular-nums text-[10px] text-[#e5e7eb]"
+              />
+            </label>
+            <label className="flex flex-col gap-0.5">
+              <span className="text-[9px] text-[#8b929e]">{t.gridGap}</span>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                value={gridGap}
+                onChange={(e) => setGridGap(Math.max(0, Number(e.target.value) || 0))}
+                className="h-[22px] bg-[#141619] border border-[#262a31] rounded-[2px] px-1 font-mono tabular-nums text-[10px] text-[#e5e7eb]"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                onGridFill(selectedId, gridCols, gridRows, gridGap);
+                setGridOpen(false);
+              }}
+              className="h-[22px] bg-[#f59e0b] hover:bg-[#d97706] text-[#0d0e10] font-semibold rounded-[2px] text-[10px]"
+            >
+              OK
+            </button>
+          </div>
+        )}
+
+        {items.length > 0 && (
           <div className="space-y-0.5 max-h-[110px] overflow-y-auto">
             {items.map((it) => {
               const active = it.id === selectedId;
@@ -696,8 +807,8 @@ export function RightPanel(props: RightPanelProps) {
               );
             })}
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
       {/* Transform */}
       <section className="p-2.5 border-b border-[#262a31]">

@@ -341,6 +341,94 @@ export function App() {
     );
   }, []);
 
+  const handleGridFill = useCallback(
+    (id: string, cols: number, rows: number, gapMm: number) => {
+      if (isJobLocked) return;
+      setItems((prev) => {
+        const orig = prev.find((it) => it.id === id);
+        if (!orig) return prev;
+        const stepY = orig.transform.width + gapMm;
+        const stepX = orig.transform.height + gapMm;
+        const created: SceneItem[] = [];
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if (r === 0 && c === 0) continue; // keep original in place
+            created.push({
+              ...orig,
+              id: makeId(),
+              transform: {
+                ...orig.transform,
+                x: Number((orig.transform.x - r * stepX).toFixed(2)),
+                y: Number((orig.transform.y - c * stepY).toFixed(2)),
+              },
+              hatch: { ...orig.hatch },
+            });
+          }
+        }
+        return [...prev, ...created];
+      });
+    },
+    [isJobLocked],
+  );
+
+  const handleSaveProject = () => {
+    const project = {
+      format: 'dobot-forge-project',
+      version: 1,
+      items,
+      paper,
+      workspace,
+      tool,
+      zCal,
+      laserConfig,
+      motion,
+      optimizePath,
+    };
+    const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `dobot-project-${new Date().toISOString().slice(0, 10)}.dfg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleOpenProject = (file: File) => {
+    if (isJobLocked) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(String(reader.result ?? '')) as {
+          format?: string;
+          items?: SceneItem[];
+          paper?: PaperOverlayConfig;
+          workspace?: WorkspaceConfig;
+          tool?: ToolType;
+          zCal?: ZCalibration;
+          laserConfig?: LaserConfig;
+          motion?: MotionParams;
+          optimizePath?: boolean;
+        };
+        if (data.format !== 'dobot-forge-project' || !Array.isArray(data.items)) {
+          throw new Error('Invalid .dfg project file');
+        }
+        setItems(data.items);
+        setSelectedId(data.items[0]?.id ?? null);
+        if (data.paper) setPaper({ ...INITIAL_PAPER, ...data.paper });
+        if (data.workspace) setWorkspace(data.workspace);
+        if (data.tool) setTool(data.tool);
+        if (data.zCal) setZCal(data.zCal);
+        if (data.laserConfig) setLaserConfig(data.laserConfig);
+        if (data.motion) setMotion(data.motion);
+        if (typeof data.optimizePath === 'boolean') setOptimizePath(data.optimizePath);
+        setActiveError(null);
+      } catch (e) {
+        setActiveError(parseApiError(e));
+      }
+    };
+    reader.readAsText(file);
+  };
+
   const deleteItem = useCallback(
     (id: string) => {
       if (isJobLocked) return;
@@ -937,6 +1025,9 @@ export function App() {
             onToggleSkipDraw={toggleSkipDraw}
             onDuplicateItem={duplicateItem}
             onDeleteItem={deleteItem}
+            onGridFill={handleGridFill}
+            onSaveProject={handleSaveProject}
+            onOpenProject={handleOpenProject}
             onCommitTextItem={handleCommitTextItem}
             onAddShapeTemplate={handleAddShapeTemplate}
             onImportFile={(f) => void handleImportFile(f)}
