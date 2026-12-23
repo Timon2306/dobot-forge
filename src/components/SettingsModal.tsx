@@ -1,5 +1,7 @@
-import { RotateCcw, X } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowUpRight, RefreshCw, RotateCcw, X } from 'lucide-react';
 import type { Language, Translator } from '../lib/i18n';
+import { APP_VERSION, checkForUpdates, type UpdateInfo } from '../lib/updateChecker';
 import type { LaserConfig } from '../types/dobot';
 import type {
   PaperOverlayConfig,
@@ -21,6 +23,8 @@ interface SettingsModalProps {
   onLaserConfigChange: (next: LaserConfig) => void;
   onResetDefaults: () => void;
   onClose: () => void;
+  updateInfo: UpdateInfo | null;
+  onUpdateInfo: (info: UpdateInfo) => void;
 }
 
 const PAPER_SIZES: Record<Exclude<PaperPresetId, 'none' | 'custom' | 'polygon'>, [number, number]> = {
@@ -45,7 +49,25 @@ export function SettingsModal(props: SettingsModalProps) {
     onLaserConfigChange,
     onResetDefaults,
     onClose,
+    updateInfo,
+    onUpdateInfo,
   } = props;
+
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateErr, setUpdateErr] = useState(false);
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateErr(false);
+    try {
+      const info = await checkForUpdates();
+      onUpdateInfo(info);
+    } catch {
+      setUpdateErr(true);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const selectPreset = (preset: PaperPresetId) => {
     if (preset === 'none' || preset === 'custom' || preset === 'polygon') {
@@ -347,14 +369,42 @@ export function SettingsModal(props: SettingsModalProps) {
         </div>
 
         <div className="h-[42px] shrink-0 px-3 border-t border-[#262a31] flex items-center justify-between">
-          <button
-            type="button"
-            onClick={onResetDefaults}
-            className="h-[26px] px-2.5 flex items-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[3px] text-[11px] text-[#8b929e] hover:text-[#e5e7eb]"
-          >
-            <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
-            {t.resetDefaults}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onResetDefaults}
+              className="h-[26px] px-2.5 flex items-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[3px] text-[11px] text-[#8b929e] hover:text-[#e5e7eb]"
+            >
+              <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+              {t.resetDefaults}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCheckUpdate()}
+              disabled={checkingUpdate}
+              className="h-[26px] px-2 flex items-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#262a31] rounded-[3px] text-[10px] font-mono text-[#e5e7eb] disabled:opacity-45"
+            >
+              <RefreshCw className={`w-3 h-3 ${checkingUpdate ? 'animate-spin' : ''}`} strokeWidth={1.5} />
+              v{APP_VERSION}
+            </button>
+            {updateInfo?.hasUpdate ? (
+              <a
+                href={updateInfo.releaseUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-[10px] font-mono text-[#f59e0b] flex items-center gap-0.5 hover:underline"
+              >
+                {t.updateAvailable.replace('{v}', updateInfo.latestVersion)}
+                <ArrowUpRight className="w-3 h-3" strokeWidth={1.5} />
+              </a>
+            ) : updateInfo ? (
+              <span className="text-[10px] text-[#16a34a]">
+                {t.upToDate.replace('{v}', APP_VERSION)}
+              </span>
+            ) : updateErr ? (
+              <span className="text-[10px] text-[#f87171]">{t.updateError}</span>
+            ) : null}
+          </div>
           <button
             type="button"
             onClick={onClose}

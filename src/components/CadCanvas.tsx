@@ -5,6 +5,7 @@ import {
   EyeOff,
   Maximize2,
   MousePointerClick,
+  Pencil,
   RotateCcw,
   RotateCw,
   Scan,
@@ -38,6 +39,7 @@ interface CadCanvasProps {
   onToggleSkipDraw: (id: string) => void;
   onDuplicateItem: (id: string) => void;
   onDeleteItem: (id: string) => void;
+  onAddFreehandDrawing: (strokes: Point2D[][]) => void;
   segments: WorldSegmentWithOwner[];
   rapids: RapidMove[];
   hasSource: boolean;
@@ -78,6 +80,7 @@ export function CadCanvas(props: CadCanvasProps) {
     onToggleSkipDraw,
     onDuplicateItem,
     onDeleteItem,
+    onAddFreehandDrawing,
     segments,
     rapids,
     hasSource,
@@ -99,6 +102,9 @@ export function CadCanvas(props: CadCanvasProps) {
   const [dragOver, setDragOver] = useState(false);
   const [sheetBarOpen, setSheetBarOpen] = useState(false);
   const [pickMode, setPickMode] = useState(false);
+  const [drawMode, setDrawMode] = useState(false);
+  const [draftStrokes, setDraftStrokes] = useState<Point2D[][]>([]);
+  const activeStrokeRef = useRef<Point2D[] | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; itemId: string } | null>(null);
   const dragRef = useRef<DragMode>({ kind: 'none' });
   const rightDownPosRef = useRef<{ x: number; y: number; itemId: string | null } | null>(null);
@@ -549,6 +555,27 @@ export function CadCanvas(props: CadCanvasProps) {
       ctx.restore();
     }
 
+    // Freehand draft strokes (before committing)
+    if (draftStrokes.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const stroke of draftStrokes) {
+        if (stroke.length < 2) continue;
+        ctx.beginPath();
+        const p0 = worldToScreen(stroke[0].x, stroke[0].y);
+        ctx.moveTo(p0.x, p0.y);
+        for (let i = 1; i < stroke.length; i++) {
+          const pi = worldToScreen(stroke[i].x, stroke[i].y);
+          ctx.lineTo(pi.x, pi.y);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Live robot toolhead reticle
     const head = worldToScreen(pose.x, pose.y);
     ctx.save();
@@ -586,6 +613,7 @@ export function CadCanvas(props: CadCanvasProps) {
     pose,
     laserActive,
     activeSegment,
+    draftStrokes,
     worldToScreen,
     screenToWorld,
     getBoxGeometry,
@@ -623,6 +651,14 @@ export function CadCanvas(props: CadCanvasProps) {
         origPanX: view.panX,
         origPanY: view.panY,
       };
+      return;
+    }
+
+    if (e.button === 0 && drawMode && !locked) {
+      const w = screenToWorld(sx, sy);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      activeStrokeRef.current = [w];
+      setDraftStrokes((prev) => [...prev, [w]]);
       return;
     }
 
@@ -685,6 +721,20 @@ export function CadCanvas(props: CadCanvasProps) {
     const w = screenToWorld(sx, sy);
     setCursorWorld(w);
 
+    if (activeStrokeRef.current) {
+      const cur = activeStrokeRef.current;
+      const last = cur[cur.length - 1];
+      if (Math.hypot(w.x - last.x, w.y - last.y) >= 0.6) {
+        cur.push(w);
+        setDraftStrokes((prev) => {
+          const copy = prev.slice(0, -1);
+          copy.push([...cur]);
+          return copy;
+        });
+      }
+      return;
+    }
+
     const drag = dragRef.current;
     if (drag.kind === 'none') return;
 
@@ -735,6 +785,10 @@ export function CadCanvas(props: CadCanvasProps) {
         }
       }
     }
+    if (activeStrokeRef.current) {
+      activeStrokeRef.current = null;
+      return;
+    }
     dragRef.current = { kind: 'none' };
   };
 
@@ -767,7 +821,7 @@ export function CadCanvas(props: CadCanvasProps) {
     >
       <canvas
         ref={canvasRef}
-        className={`w-full h-full block ${pickMode ? 'cursor-cell' : 'cursor-crosshair'}`}
+        className={`w-full h-full block ${pickMode || drawMode ? 'cursor-cell' : 'cursor-crosshair'}`}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -779,10 +833,60 @@ export function CadCanvas(props: CadCanvasProps) {
         }}
       />
 
-      {/* Top-right compact Sheet / Teach-by-Points toolbar */}
+      {/* Top-right compact Draw / Sheet / Teach-by-Points toolbar */}
       <div className="absolute top-2 right-2 flex flex-col items-end gap-1">
         <div className="flex items-center gap-1">
-          {hasSource && paper.preset !== 'none' && (
+          {drawMode ? (
+            <>
+              <button
+                type="button"
+                disabled={draftStrokes.length === 0}
+                onClick={() => setDraftStrokes((prev) => prev.slice(0, -1))}
+                className="h-[24px] px-2 flex items-center gap-1 bg-[#141619] hover:bg-[#1c1f24] border border-[#262a31] rounded-[3px] text-[10px] text-[#e5e7eb] disabled:opacity-40"
+              >
+                <Undo2 className="w-3 h-3" strokeWidth={1.5} />
+                {t.drawUndo}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const valid = draftStrokes.filter((s) => s.length >= 2);
+                  if (valid.length > 0) onAddFreehandDrawing(valid);
+                  setDraftStrokes([]);
+                  setDrawMode(false);
+                }}
+                className="h-[24px] px-2.5 bg-[#f59e0b] hover:bg-[#d97706] text-[#0d0e10] font-semibold rounded-[3px] text-[10px]"
+              >
+                {t.drawDone}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftStrokes([]);
+                  setDrawMode(false);
+                }}
+                className="h-[24px] px-2 bg-[#141619] hover:bg-[#1c1f24] border border-[#262a31] rounded-[3px] text-[10px] text-[#8b929e]"
+              >
+                {t.drawCancel}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => {
+                setPickMode(false);
+                setSheetBarOpen(false);
+                setDraftStrokes([]);
+                setDrawMode(true);
+              }}
+              className="h-[24px] px-2 flex items-center gap-1 bg-[#141619] hover:bg-[#1c1f24] border border-[#262a31] rounded-[3px] text-[10px] text-[#e5e7eb] disabled:opacity-40"
+            >
+              <Pencil className="w-3 h-3 text-[#f59e0b]" strokeWidth={1.5} />
+              {t.drawBtn}
+            </button>
+          )}
+          {hasSource && paper.preset !== 'none' && !drawMode && (
             <button
               type="button"
               onClick={onFitToSheet}

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Cpu,
   Home,
   Layers,
@@ -13,6 +14,7 @@ import {
   Unplug,
 } from 'lucide-react';
 import type { Translator } from '../lib/i18n';
+import type { UpdateInfo } from '../lib/updateChecker';
 import type { AlarmsSnapshot, ConnectionStatus, PortInfo } from '../types/dobot';
 
 export type ActiveTab = 'vector' | 'firmware';
@@ -36,6 +38,7 @@ interface TopBarProps {
   consoleOpen: boolean;
   onToggleConsole: () => void;
   onOpenSettings: () => void;
+  updateInfo: UpdateInfo | null;
   onEStop: () => void;
   onClearEStop: () => void;
 }
@@ -60,6 +63,7 @@ export function TopBar(props: TopBarProps) {
     consoleOpen,
     onToggleConsole,
     onOpenSettings,
+    updateInfo,
     onEStop,
     onClearEStop,
   } = props;
@@ -240,8 +244,19 @@ export function TopBar(props: TopBarProps) {
         </button>
       </nav>
 
-      {/* Right: Console, Settings & E-STOP */}
+      {/* Right: Update badge, Console, Settings & E-STOP */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {updateInfo?.hasUpdate && (
+          <a
+            href={updateInfo.releaseUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="h-[26px] px-2 flex items-center gap-1 bg-[#f59e0b]/15 hover:bg-[#f59e0b]/25 border border-[#f59e0b] rounded-[3px] text-[10px] font-mono text-[#f59e0b]"
+          >
+            {t.updateAvailable.replace('{v}', updateInfo.latestVersion)}
+            <ArrowUpRight className="w-3 h-3" strokeWidth={1.5} />
+          </a>
+        )}
         <button
           type="button"
           onClick={onToggleConsole}

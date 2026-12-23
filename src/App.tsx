@@ -23,7 +23,8 @@ import {
   type LoadedFont,
 } from './lib/textToVectors';
 import { buildSceneToolpath } from './lib/toolpathGenerator';
-import { DEFAULT_WORKSPACE } from './lib/workspace';
+import { checkForUpdates, type UpdateInfo } from './lib/updateChecker';
+import { computeBounds, DEFAULT_WORKSPACE } from './lib/workspace';
 import type {
   ApiError,
   ConnectionStatus,
@@ -39,6 +40,8 @@ import type {
   ImageTraceConfig,
   ImportedVectorSource,
   PaperOverlayConfig,
+  Point2D,
+  Polyline,
   SceneItem,
   TextVectorConfig,
   Transform2D,
@@ -125,7 +128,15 @@ export function App() {
   const [language, setLanguage] = useState<Language>(loadSavedLang);
   const [showDimensions, setShowDimensions] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceConfig>(DEFAULT_WORKSPACE);
+
+  // Silently check GitHub Releases once on startup (fails gracefully when offline)
+  useEffect(() => {
+    void checkForUpdates()
+      .then((info) => setUpdateInfo(info))
+      .catch(() => {});
+  }, []);
   const [paper, setPaper] = useState<PaperOverlayConfig>(loadSavedPaper);
 
   useEffect(() => {
@@ -543,6 +554,39 @@ export function App() {
     }
   };
 
+  const handleAddFreehandDrawing = (strokes: Point2D[][]) => {
+    if (isJobLocked || strokes.length === 0) return;
+    // Convert world points (worldX up, worldY left) into local upright coords (lx = -worldY, ly = worldX)
+    const raw: Polyline[] = strokes
+      .filter((s) => s.length >= 2)
+      .map((s) => ({
+        points: s.map((p) => ({ x: -p.y, y: p.x })),
+        closed: false,
+        source: 'outline',
+      }));
+    if (raw.length === 0) return;
+    const rawBounds = computeBounds(raw);
+    const normalized: Polyline[] = raw.map((pl) => ({
+      ...pl,
+      points: pl.points.map((p) => ({ x: p.x - rawBounds.cx, y: p.y - rawBounds.cy })),
+    }));
+    const src: ImportedVectorSource = {
+      fileName: t.drawDefaultName,
+      kind: 'svg',
+      polylines: normalized,
+      bounds: computeBounds(normalized),
+    };
+    const tr: Transform2D = {
+      x: Number(rawBounds.cy.toFixed(2)),
+      y: Number((-rawBounds.cx).toFixed(2)),
+      width: Number(Math.max(1, rawBounds.width).toFixed(2)),
+      height: Number(Math.max(1, rawBounds.height).toFixed(2)),
+      angleDeg: 0,
+      lockAspect: true,
+    };
+    addItemFromSource(src, tr);
+  };
+
   const handleAddShapeTemplate = (shapeId: string) => {
     if (isJobLocked) return;
     const src = buildShapeTemplateSource(shapeId, language);
@@ -756,6 +800,7 @@ export function App() {
         consoleOpen={consoleOpen}
         onToggleConsole={() => setConsoleOpen((v) => !v)}
         onOpenSettings={() => setSettingsOpen(true)}
+        updateInfo={updateInfo}
         onEStop={handleEStop}
         onClearEStop={() =>
           void runAction(async () => {
@@ -818,6 +863,7 @@ export function App() {
               onToggleSkipDraw={toggleSkipDraw}
               onDuplicateItem={duplicateItem}
               onDeleteItem={deleteItem}
+              onAddFreehandDrawing={handleAddFreehandDrawing}
               segments={toolpath.segments}
               rapids={toolpath.rapids}
               hasSource={selectedItem !== null}
@@ -936,6 +982,8 @@ export function App() {
             handleLanguageChange('ru');
           }}
           onClose={() => setSettingsOpen(false)}
+          updateInfo={updateInfo}
+          onUpdateInfo={setUpdateInfo}
         />
       )}
     </div>
