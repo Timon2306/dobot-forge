@@ -761,6 +761,9 @@ export function CadCanvas(props: CadCanvasProps) {
         const f = e.dataTransfer.files?.[0];
         if (f) onFileDrop(f);
       }}
+      onContextMenuCapture={(e) => {
+        e.preventDefault();
+      }}
     >
       <canvas
         ref={canvasRef}
@@ -770,7 +773,10 @@ export function CadCanvas(props: CadCanvasProps) {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
       />
 
       {/* Top-right compact Sheet / Teach-by-Points toolbar */}

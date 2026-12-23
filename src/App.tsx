@@ -448,6 +448,22 @@ export function App() {
     void refreshPorts();
   }, [refreshPorts]);
 
+  // Suppress native browser/WebView2 right-click menu outside text inputs
+  useEffect(() => {
+    const onCtx = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener('contextmenu', onCtx, { capture: true });
+    return () => window.removeEventListener('contextmenu', onCtx, { capture: true });
+  }, []);
+
   const handleEStop = useCallback(() => {
     void tauriApi.estop().catch((e) => setActiveError(parseApiError(e)));
     setConnStatus((prev) => ({ ...prev, estopped: true }));
