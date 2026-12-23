@@ -1,9 +1,11 @@
 import { useRef } from 'react';
 import {
   Copy,
+  EyeOff,
   FileUp,
   Lock,
   Pause,
+  PenTool,
   Play,
   Shapes,
   Square,
@@ -46,6 +48,7 @@ interface RightPanelProps {
   items: SceneItem[];
   selectedId: string | null;
   onSelectItem: (id: string) => void;
+  onToggleSkipDraw: (id: string) => void;
   onDuplicateItem: (id: string) => void;
   onDeleteItem: (id: string) => void;
   onCommitTextItem: () => void;
@@ -103,6 +106,7 @@ export function RightPanel(props: RightPanelProps) {
     items,
     selectedId,
     onSelectItem,
+    onToggleSkipDraw,
     onDuplicateItem,
     onDeleteItem,
     onCommitTextItem,
@@ -642,7 +646,30 @@ export function RightPanel(props: RightPanelProps) {
                       : 'bg-[#0d0e10] border-[#262a31] text-[#e5e7eb] hover:border-[#363c46]'
                   }`}
                 >
-                  <span className="font-mono text-[10px] truncate flex-1">{it.source.fileName}</span>
+                  <span
+                    className={`font-mono text-[10px] truncate flex-1 ${
+                      it.skipDraw ? 'line-through opacity-55' : ''
+                    }`}
+                  >
+                    {it.source.fileName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleSkipDraw(it.id);
+                    }}
+                    className={`p-0.5 ${
+                      it.skipDraw ? 'text-[#8b929e]' : 'text-[#f59e0b]'
+                    } hover:text-[#e5e7eb]`}
+                    title={it.skipDraw ? t.enableDrawBtn : t.skipDrawBtn}
+                  >
+                    {it.skipDraw ? (
+                      <EyeOff className="w-3 h-3" strokeWidth={1.5} />
+                    ) : (
+                      <PenTool className="w-3 h-3" strokeWidth={1.5} />
+                    )}
+                  </button>
                   <button
                     type="button"
                     onClick={(e) => {

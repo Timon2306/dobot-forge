@@ -14,7 +14,7 @@ import {
 import type { ZPlane } from '../lib/bedLeveling';
 import type { Translator } from '../lib/i18n';
 import type { Pose } from '../types/dobot';
-import type { WorldSegmentWithOwner } from '../lib/toolpathGenerator';
+import { transformPolylinesToWorld, type WorldSegmentWithOwner } from '../lib/toolpathGenerator';
 import type {
   PaperOverlayConfig,
   Point2D,
@@ -35,6 +35,9 @@ interface CadCanvasProps {
   items: SceneItem[];
   selectedId: string | null;
   onSelectItem: (id: string | null) => void;
+  onToggleSkipDraw: (id: string) => void;
+  onDuplicateItem: (id: string) => void;
+  onDeleteItem: (id: string) => void;
   segments: WorldSegmentWithOwner[];
   rapids: RapidMove[];
   hasSource: boolean;
@@ -72,6 +75,9 @@ export function CadCanvas(props: CadCanvasProps) {
     items,
     selectedId,
     onSelectItem,
+    onToggleSkipDraw,
+    onDuplicateItem,
+    onDeleteItem,
     segments,
     rapids,
     hasSource,
@@ -93,7 +99,9 @@ export function CadCanvas(props: CadCanvasProps) {
   const [dragOver, setDragOver] = useState(false);
   const [sheetBarOpen, setSheetBarOpen] = useState(false);
   const [pickMode, setPickMode] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; itemId: string } | null>(null);
   const dragRef = useRef<DragMode>({ kind: 'none' });
+  const rightDownPosRef = useRef<{ x: number; y: number; itemId: string | null } | null>(null);
 
   const fitView = useCallback(() => {
     const pad = 42;
@@ -106,6 +114,33 @@ export function CadCanvas(props: CadCanvasProps) {
       panY: workspace.outerRadiusMm * scale * 0.45,
     });
   }, [size.width, size.height, workspace.outerRadiusMm]);
+
+  const hitTestItem = useCallback(
+    (w: Point2D): SceneItem | null => {
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        const tr = it.transform;
+        const rad = (-tr.angleDeg * Math.PI) / 180;
+        const dx = w.x - tr.x;
+        const dy = w.y - tr.y;
+        const rx = -dy;
+        const ry = dx;
+        const lx = rx * Math.cos(rad) - ry * Math.sin(rad);
+        const ly = rx * Math.sin(rad) + ry * Math.cos(rad);
+        if (Math.abs(lx) <= tr.width * 0.55 && Math.abs(ly) <= tr.height * 0.55) {
+          return it;
+        }
+      }
+      return null;
+    },
+    [items],
+  );
+
+  useEffect(() => {
+    const closeMenu = () => setCtxMenu(null);
+    window.addEventListener('pointerdown', closeMenu);
+    return () => window.removeEventListener('pointerdown', closeMenu);
+  }, []);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -404,6 +439,33 @@ export function CadCanvas(props: CadCanvasProps) {
       ctx.restore();
     }
 
+    // Draw skipped-for-drawing reference items as dashed slate blueprints
+    for (const item of items) {
+      if (!item.skipDraw) continue;
+      const worldPolys = transformPolylinesToWorld(
+        item.source.polylines,
+        item.source.bounds,
+        item.transform,
+      );
+      const isSel = selectedId !== null && item.id === selectedId;
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = isSel ? '#94a3b8' : '#4b5563';
+      ctx.lineWidth = isSel ? 1.5 : 1.1;
+      for (const pl of worldPolys) {
+        if (pl.points.length < 2) continue;
+        ctx.beginPath();
+        const p0 = worldToScreen(pl.points[0].x, pl.points[0].y);
+        ctx.moveTo(p0.x, p0.y);
+        for (let i = 1; i < pl.points.length; i++) {
+          const pi = worldToScreen(pl.points[i].x, pl.points[i].y);
+          ctx.lineTo(pi.x, pi.y);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Toolpath segments
     for (const seg of segments) {
       const done = activeSegment !== null && seg.index <= activeSegment;
@@ -550,6 +612,10 @@ export function CadCanvas(props: CadCanvasProps) {
 
     if (e.button === 1 || e.button === 2) {
       e.currentTarget.setPointerCapture(e.pointerId);
+      if (e.button === 2) {
+        const hit = hitTestItem(screenToWorld(sx, sy));
+        rightDownPosRef.current = { x: e.clientX, y: e.clientY, itemId: hit?.id ?? null };
+      }
       dragRef.current = {
         kind: 'pan',
         startX: e.clientX,
@@ -597,27 +663,17 @@ export function CadCanvas(props: CadCanvasProps) {
       }
 
       // 2. Hit-test items (top-most first) to select & drag
-      for (let i = items.length - 1; i >= 0; i--) {
-        const it = items[i];
-        const tr = it.transform;
-        const rad = (-tr.angleDeg * Math.PI) / 180;
-        const dx = w.x - tr.x;
-        const dy = w.y - tr.y;
-        const rx = -dy;
-        const ry = dx;
-        const lx = rx * Math.cos(rad) - ry * Math.sin(rad);
-        const ly = rx * Math.sin(rad) + ry * Math.cos(rad);
-        if (Math.abs(lx) <= tr.width * 0.55 && Math.abs(ly) <= tr.height * 0.55) {
-          onSelectItem(it.id);
-          e.currentTarget.setPointerCapture(e.pointerId);
-          dragRef.current = {
-            kind: 'move',
-            startWorld: w,
-            origX: tr.x,
-            origY: tr.y,
-          };
-          return;
-        }
+      const hit = hitTestItem(w);
+      if (hit) {
+        onSelectItem(hit.id);
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragRef.current = {
+          kind: 'move',
+          startWorld: w,
+          origX: hit.transform.x,
+          origY: hit.transform.y,
+        };
+        return;
       }
     }
   };
@@ -662,7 +718,23 @@ export function CadCanvas(props: CadCanvasProps) {
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button === 2 && rightDownPosRef.current) {
+      const rd = rightDownPosRef.current;
+      rightDownPosRef.current = null;
+      const moved = Math.hypot(e.clientX - rd.x, e.clientY - rd.y);
+      if (moved < 5 && rd.itemId) {
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (rect) {
+          onSelectItem(rd.itemId);
+          setCtxMenu({
+            x: e.clientX - rect.left,
+            y: e.clientY - rect.top,
+            itemId: rd.itemId,
+          });
+        }
+      }
+    }
     dragRef.current = { kind: 'none' };
   };
 
@@ -894,6 +966,53 @@ export function CadCanvas(props: CadCanvasProps) {
           {t.canvasHint}
         </div>
       )}
+
+      {/* Right-click context menu for canvas objects */}
+      {ctxMenu && (() => {
+        const targetItem = items.find((i) => i.id === ctxMenu.itemId);
+        if (!targetItem) return null;
+        return (
+          <div
+            className="absolute z-40 min-w-[180px] bg-[#141619] border border-[#363c46] rounded-[3px] py-1 shadow-none"
+            style={{ left: Math.min(ctxMenu.x, size.width - 190), top: Math.min(ctxMenu.y, size.height - 100) }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                onToggleSkipDraw(targetItem.id);
+                setCtxMenu(null);
+              }}
+              className="w-full px-2.5 py-1.5 text-left text-[11px] text-[#e5e7eb] hover:bg-[#1c1f24] hover:text-[#f59e0b]"
+            >
+              {targetItem.skipDraw ? t.enableDrawBtn : t.skipDrawBtn}
+            </button>
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => {
+                onDuplicateItem(targetItem.id);
+                setCtxMenu(null);
+              }}
+              className="w-full px-2.5 py-1.5 text-left text-[11px] text-[#e5e7eb] hover:bg-[#1c1f24] disabled:opacity-40"
+            >
+              {t.duplicateBtn}
+            </button>
+            <div className="my-1 border-t border-[#262a31]" />
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => {
+                onDeleteItem(targetItem.id);
+                setCtxMenu(null);
+              }}
+              className="w-full px-2.5 py-1.5 text-left text-[11px] text-[#f87171] hover:bg-[#1c1f24] disabled:opacity-40"
+            >
+              {t.deleteItemBtn}
+            </button>
+          </div>
+        );
+      })()}
     </div>
   );
 }

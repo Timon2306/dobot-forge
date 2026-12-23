@@ -70,6 +70,7 @@ export function buildSceneToolpath(opts: {
   const combined: Array<Polyline & { itemId: string }> = [];
 
   for (const item of opts.items) {
+    if (item.skipDraw) continue;
     const baseWorld = transformPolylinesToWorld(
       item.source.polylines,
       item.source.bounds,

@@ -324,6 +324,12 @@ export function App() {
     [isJobLocked],
   );
 
+  const toggleSkipDraw = useCallback((id: string) => {
+    setItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, skipDraw: !it.skipDraw } : it)),
+    );
+  }, []);
+
   const deleteItem = useCallback(
     (id: string) => {
       if (isJobLocked) return;
@@ -793,6 +799,9 @@ export function App() {
               items={items}
               selectedId={selectedId}
               onSelectItem={setSelectedId}
+              onToggleSkipDraw={toggleSkipDraw}
+              onDuplicateItem={duplicateItem}
+              onDeleteItem={deleteItem}
               segments={toolpath.segments}
               rapids={toolpath.rapids}
               hasSource={selectedItem !== null}
@@ -834,6 +843,7 @@ export function App() {
             items={items}
             selectedId={selectedId}
             onSelectItem={setSelectedId}
+            onToggleSkipDraw={toggleSkipDraw}
             onDuplicateItem={duplicateItem}
             onDeleteItem={deleteItem}
             onCommitTextItem={handleCommitTextItem}

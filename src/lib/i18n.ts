@@ -134,6 +134,9 @@ const dict = {
     copyBtn: 'Копировать (Ctrl+C)',
     pasteBtn: 'Вставить (Ctrl+V)',
     addTextItem: '+ Добавить текст на лист',
+    skipDrawBtn: 'Не рисовать (ориентир)',
+    enableDrawBtn: 'Рисовать',
+    deleteItemBtn: 'Удалить',
 
     consoleTitle: 'Монитор пакетов TX/RX',
     noPackets: 'Пакетов пока нет.',
@@ -327,6 +330,9 @@ const dict = {
     copyBtn: 'Copy (Ctrl+C)',
     pasteBtn: 'Paste (Ctrl+V)',
     addTextItem: '+ Add text to sheet',
+    skipDrawBtn: 'Skip drawing (reference)',
+    enableDrawBtn: 'Include in draw',
+    deleteItemBtn: 'Delete',
 
     consoleTitle: 'TX/RX Packet Monitor',
     noPackets: 'No packets captured.',

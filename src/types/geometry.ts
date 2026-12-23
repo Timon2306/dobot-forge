@@ -95,6 +95,7 @@ export interface SceneItem {
   source: ImportedVectorSource;
   transform: Transform2D;
   hatch: HatchConfig;
+  skipDraw?: boolean; // Keep visible on canvas as dashed reference, exclude from robot toolpath
 }
 
 export interface WorldSegment {
