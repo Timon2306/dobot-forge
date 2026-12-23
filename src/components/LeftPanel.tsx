@@ -433,7 +433,7 @@ export function LeftPanel(props: LeftPanelProps) {
           </label>
         </div>
 
-        <div className="grid grid-cols-2 gap-1">
+        <div className={tool === 'laser' ? 'grid grid-cols-2 gap-1' : 'grid grid-cols-1 gap-1'}>
           <button
             type="button"
             disabled={!connected}
@@ -443,15 +443,17 @@ export function LeftPanel(props: LeftPanelProps) {
             <Crosshair className="w-3 h-3" strokeWidth={1.5} />
             {t.setWorkZ}
           </button>
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={onPulseLaser}
-            className="h-[26px] px-2 flex items-center justify-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#f59e0b]/60 rounded-[3px] text-[11px] text-[#f59e0b] disabled:opacity-40"
-          >
-            <Flame className="w-3 h-3" strokeWidth={1.5} />
-            {t.pulse} {laserConfig.pulseDurationMs}ms
-          </button>
+          {tool === 'laser' && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onPulseLaser}
+              className="h-[26px] px-2 flex items-center justify-center gap-1 bg-[#1c1f24] hover:bg-[#252930] border border-[#f59e0b]/60 rounded-[3px] text-[11px] text-[#f59e0b] disabled:opacity-40"
+            >
+              <Flame className="w-3 h-3" strokeWidth={1.5} />
+              {t.pulse} {laserConfig.pulseDurationMs}ms
+            </button>
+          )}
         </div>
       </section>
 
