@@ -101,23 +101,46 @@ function simplifyRDP(pts: Point2D[], eps: number): Point2D[] {
   return [first, last];
 }
 
-function marchingSquaresBinary(w: number, h: number, bin: Uint8Array): Polyline[] {
+/**
+ * Sub-pixel Marching Squares contour extractor.
+ * Interpolates exact edge crossing positions using grayscale values
+ * so curved shapes (wings, text, logos) trace smoothly without stair-steps.
+ */
+function marchingSquaresSmooth(
+  w: number,
+  h: number,
+  field: Float32Array,
+  threshold: number,
+  invertInside = false,
+): Polyline[] {
   type Seg = [Point2D, Point2D];
   const segs: Seg[] = [];
 
+  const isInside = (v: number) => (invertInside ? v > threshold : v < threshold);
+  const interp = (v0: number, v1: number): number => {
+    const d = v1 - v0;
+    if (Math.abs(d) < 1e-5) return 0.5;
+    return Math.max(0.05, Math.min(0.95, (threshold - v0) / d));
+  };
+
   for (let y = 0; y < h - 1; y++) {
     for (let x = 0; x < w - 1; x++) {
-      const tl = bin[y * w + x];
-      const tr = bin[y * w + x + 1];
-      const br = bin[(y + 1) * w + x + 1];
-      const bl = bin[(y + 1) * w + x];
+      const vTL = field[y * w + x];
+      const vTR = field[y * w + x + 1];
+      const vBR = field[(y + 1) * w + x + 1];
+      const vBL = field[(y + 1) * w + x];
+
+      const tl = isInside(vTL) ? 1 : 0;
+      const tr = isInside(vTR) ? 1 : 0;
+      const br = isInside(vBR) ? 1 : 0;
+      const bl = isInside(vBL) ? 1 : 0;
       const code = (tl << 3) | (tr << 2) | (br << 1) | bl;
       if (code === 0 || code === 15) continue;
 
-      const top: Point2D = { x: x + 0.5, y };
-      const right: Point2D = { x: x + 1, y: y + 0.5 };
-      const bottom: Point2D = { x: x + 0.5, y: y + 1 };
-      const left: Point2D = { x, y: y + 0.5 };
+      const top: Point2D = { x: x + interp(vTL, vTR), y };
+      const right: Point2D = { x: x + 1, y: y + interp(vTR, vBR) };
+      const bottom: Point2D = { x: x + interp(vBL, vBR), y: y + 1 };
+      const left: Point2D = { x, y: y + interp(vTL, vBL) };
 
       switch (code) {
         case 1:
@@ -156,7 +179,8 @@ function marchingSquaresBinary(w: number, h: number, bin: Uint8Array): Polyline[
     }
   }
 
-  const key = (p: Point2D) => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
+  // Chain segments using finer quantization so sub-pixel crossings join seamlessly
+  const key = (p: Point2D) => `${Math.round(p.x * 10)},${Math.round(p.y * 10)}`;
   const adj = new Map<string, number[]>();
   const used = new Uint8Array(segs.length);
 
@@ -168,6 +192,22 @@ function marchingSquaresBinary(w: number, h: number, bin: Uint8Array): Polyline[
     adj.get(ka)!.push(idx);
     adj.get(kb)!.push(idx);
   });
+
+  const chaikinSmooth = (pts: Point2D[], closed: boolean): Point2D[] => {
+    if (pts.length < 4) return pts;
+    const out: Point2D[] = [];
+    const n = closed ? pts.length - 1 : pts.length;
+    if (!closed) out.push(pts[0]);
+    for (let i = 0; i < (closed ? n : n - 1); i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      out.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 });
+      out.push({ x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 });
+    }
+    if (closed) out.push({ ...out[0] });
+    else out.push(pts[pts.length - 1]);
+    return out;
+  };
 
   const polylines: Polyline[] = [];
 
@@ -203,9 +243,10 @@ function marchingSquaresBinary(w: number, h: number, bin: Uint8Array): Polyline[
     if (chain.length >= 4) {
       const closed =
         Math.hypot(chain[0].x - chain[chain.length - 1].x, chain[0].y - chain[chain.length - 1].y) <
-        1.1;
+        1.2;
       if (closed) chain[chain.length - 1] = chain[0];
-      const simplified = simplifyRDP(chain, 0.55);
+      const smoothed = chaikinSmooth(chain, closed);
+      const simplified = simplifyRDP(smoothed, 0.35);
       if (
         simplified.length >= 3 ||
         (simplified.length === 2 &&
@@ -224,7 +265,7 @@ function marchingSquaresBinary(w: number, h: number, bin: Uint8Array): Polyline[
 }
 
 /**
- * Clean binary contours without an artificial outer border frame.
+ * Clean sub-pixel contours without an artificial outer border frame.
  */
 function traceContours(
   w: number,
@@ -232,11 +273,7 @@ function traceContours(
   gray: Float32Array,
   threshold: number,
 ): Polyline[] {
-  const bin = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    bin[i] = gray[i] < threshold ? 1 : 0;
-  }
-  return marchingSquaresBinary(w, h, bin);
+  return marchingSquaresSmooth(w, h, gray, threshold, false);
 }
 
 /**
@@ -248,7 +285,7 @@ function traceSketchEdges(
   gray: Float32Array,
   threshold: number,
 ): Polyline[] {
-  const bin = new Uint8Array(w * h);
+  const mag = new Float32Array(w * h);
   const edgeThreshold = Math.max(24, (threshold / 255) * 165);
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
@@ -266,10 +303,10 @@ function traceSketchEdges(
         gray[(y + 1) * w + (x - 1)] +
         2 * gray[(y + 1) * w + x] +
         gray[(y + 1) * w + (x + 1)];
-      bin[y * w + x] = Math.hypot(gx, gy) > edgeThreshold ? 1 : 0;
+      mag[y * w + x] = Math.hypot(gx, gy);
     }
   }
-  return marchingSquaresBinary(w, h, bin);
+  return marchingSquaresSmooth(w, h, mag, edgeThreshold, true);
 }
 
 /**
@@ -355,7 +392,7 @@ export function traceImageToVectors(
   loaded: LoadedImage,
   cfg: ImageTraceConfig,
 ): ImportedVectorSource {
-  const maxDim = Math.max(40, Math.min(320, cfg.resolutionPx));
+  const maxDim = Math.max(64, Math.min(500, cfg.resolutionPx));
   const { w, h, gray } = sampleGrayscale(loaded, maxDim, cfg.contrast, cfg.invert);
 
   const raw =
