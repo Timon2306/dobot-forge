@@ -13,9 +13,11 @@ function rotatePt(p: Point2D, cos: number, sin: number): Point2D {
  */
 export function generateHatchFill(polylines: Polyline[], cfg: HatchConfig): Polyline[] {
   if (!cfg.enabled) return [];
-  const step = Math.max(0.2, Math.min(20, cfg.stepMm));
+  const rawStep = Number.isFinite(cfg.stepMm) ? cfg.stepMm : 1.0;
+  const step = Math.max(0.2, Math.min(20, rawStep));
   const closedLoops = polylines.filter((pl) => pl.closed && pl.points.length >= 3);
   if (closedLoops.length === 0) return [];
+  const MAX_HATCH_LINES = 6000;
 
   const rad = (cfg.angleDeg * Math.PI) / 180;
   const cosNeg = Math.cos(-rad);
@@ -40,6 +42,7 @@ export function generateHatchFill(polylines: Polyline[], cfg: HatchConfig): Poly
   let rowIndex = 0;
 
   for (let y = minY + step * 0.5; y < maxY; y += step) {
+    if (hatchLines.length >= MAX_HATCH_LINES) break;
     const xs: number[] = [];
     for (const loop of rotatedLoops) {
       for (let i = 0; i < loop.length - 1; i++) {
