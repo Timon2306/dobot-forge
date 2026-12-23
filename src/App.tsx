@@ -482,6 +482,35 @@ export function App() {
 
   useEStopHotkey(handleEStop);
 
+  // Live-update selected text item when editing text controls
+  useEffect(() => {
+    if (isJobLocked || sourceMode !== 'text' || !selectedId || selectedItem?.source.kind !== 'text') {
+      return;
+    }
+    try {
+      const updated = buildTextVectorSource(textConfig, customFont, toleranceMm);
+      if (!updated) return;
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === selectedId
+            ? {
+                ...it,
+                source: updated,
+                transform: {
+                  ...it.transform,
+                  width: Number(updated.bounds.width.toFixed(2)),
+                  height: Number(updated.bounds.height.toFixed(2)),
+                },
+              }
+            : it,
+        ),
+      );
+    } catch {
+      // ignore incomplete font state
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [textConfig, customFont, toleranceMm]);
+
   // Update active raster image item when sliders change
   useEffect(() => {
     if (!loadedImage || !selectedId || selectedItem?.source.kind !== 'image') return;
