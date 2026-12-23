@@ -13,6 +13,7 @@ import { fitZPlane } from './lib/bedLeveling';
 import { parseGcodeToVectors } from './lib/gcodeParser';
 import { getTranslations, type Language } from './lib/i18n';
 import { loadImageFile, traceImageToVectors, type LoadedImage } from './lib/imageToVectors';
+import { buildShapeTemplateSource } from './lib/shapeTemplates';
 import { parseSvgToVectors } from './lib/svgParser';
 import { parseApiError, tauriApi } from './lib/tauriApi';
 import {
@@ -520,6 +521,21 @@ export function App() {
     }
   };
 
+  const handleAddShapeTemplate = (shapeId: string) => {
+    if (isJobLocked) return;
+    const src = buildShapeTemplateSource(shapeId, language);
+    if (!src) return;
+    const tr: Transform2D = {
+      x: 225,
+      y: 0,
+      width: Number(src.bounds.width.toFixed(2)),
+      height: Number(src.bounds.height.toFixed(2)),
+      angleDeg: 0,
+      lockAspect: true,
+    };
+    addItemFromSource(src, tr);
+  };
+
   const handleUploadFont = async (file: File) => {
     try {
       const { font, bytes } = await loadCustomFontFile(file);
@@ -808,6 +824,7 @@ export function App() {
 
           <RightPanel
             t={t}
+            language={language}
             connected={effectiveStatus.connected}
             estopped={effectiveStatus.estopped}
             tool={tool}
@@ -820,6 +837,7 @@ export function App() {
             onDuplicateItem={duplicateItem}
             onDeleteItem={deleteItem}
             onCommitTextItem={handleCommitTextItem}
+            onAddShapeTemplate={handleAddShapeTemplate}
             onImportFile={(f) => void handleImportFile(f)}
             onClearSource={() => {
               if (selectedId) deleteItem(selectedId);

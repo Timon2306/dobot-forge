@@ -5,13 +5,15 @@ import {
   Lock,
   Pause,
   Play,
+  Shapes,
   Square,
   Target,
   Trash2,
   Type,
   Unlock,
 } from 'lucide-react';
-import type { Translator } from '../lib/i18n';
+import { SHAPE_TEMPLATES } from '../lib/shapeTemplates';
+import type { Language, Translator } from '../lib/i18n';
 import type {
   JobProgressEvent,
   LaserConfig,
@@ -30,10 +32,11 @@ import type {
   Transform2D,
 } from '../types/geometry';
 
-export type SourceMode = 'file' | 'text';
+export type SourceMode = 'file' | 'text' | 'shapes';
 
 interface RightPanelProps {
   t: Translator;
+  language: Language;
   connected: boolean;
   estopped: boolean;
   tool: ToolType;
@@ -46,6 +49,7 @@ interface RightPanelProps {
   onDuplicateItem: (id: string) => void;
   onDeleteItem: (id: string) => void;
   onCommitTextItem: () => void;
+  onAddShapeTemplate: (shapeId: string) => void;
   onImportFile: (file: File) => void;
   onClearSource: () => void;
   toleranceMm: number;
@@ -89,6 +93,7 @@ function formatDuration(sec: number): string {
 export function RightPanel(props: RightPanelProps) {
   const {
     t,
+    language,
     connected,
     estopped,
     tool,
@@ -101,6 +106,7 @@ export function RightPanel(props: RightPanelProps) {
     onDuplicateItem,
     onDeleteItem,
     onCommitTextItem,
+    onAddShapeTemplate,
     onImportFile,
     onClearSource,
     toleranceMm,
@@ -190,11 +196,11 @@ export function RightPanel(props: RightPanelProps) {
       {/* Source Mode Switcher: File | Text */}
       <section className="p-2.5 border-b border-[#262a31] space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex-1 grid grid-cols-2 border border-[#262a31] rounded-[3px] overflow-hidden">
+          <div className="flex-1 grid grid-cols-3 border border-[#262a31] rounded-[3px] overflow-hidden">
             <button
               type="button"
               onClick={() => onSourceModeChange('file')}
-              className={`h-[26px] flex items-center justify-center gap-1 text-[11px] font-medium ${
+              className={`h-[26px] flex items-center justify-center gap-1 text-[10px] font-medium ${
                 sourceMode === 'file'
                   ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
                   : 'bg-[#1c1f24] text-[#8b929e] hover:text-[#e5e7eb]'
@@ -206,7 +212,7 @@ export function RightPanel(props: RightPanelProps) {
             <button
               type="button"
               onClick={() => onSourceModeChange('text')}
-              className={`h-[26px] flex items-center justify-center gap-1 text-[11px] font-medium border-l border-[#262a31] ${
+              className={`h-[26px] flex items-center justify-center gap-1 text-[10px] font-medium border-l border-[#262a31] ${
                 sourceMode === 'text'
                   ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
                   : 'bg-[#1c1f24] text-[#8b929e] hover:text-[#e5e7eb]'
@@ -214,6 +220,18 @@ export function RightPanel(props: RightPanelProps) {
             >
               <Type className="w-3 h-3" strokeWidth={1.5} />
               {t.sourceTextTab}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSourceModeChange('shapes')}
+              className={`h-[26px] flex items-center justify-center gap-1 text-[10px] font-medium border-l border-[#262a31] ${
+                sourceMode === 'shapes'
+                  ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
+                  : 'bg-[#1c1f24] text-[#8b929e] hover:text-[#e5e7eb]'
+              }`}
+            >
+              <Shapes className="w-3 h-3" strokeWidth={1.5} />
+              {t.sourceShapesTab}
             </button>
           </div>
           {source && (
@@ -228,7 +246,45 @@ export function RightPanel(props: RightPanelProps) {
           )}
         </div>
 
-        {sourceMode === 'file' ? (
+        {sourceMode === 'shapes' ? (
+          <div className="grid grid-cols-4 gap-1 max-h-[190px] overflow-y-auto pr-0.5">
+            {SHAPE_TEMPLATES.map((shape) => {
+              const pts = shape.build();
+              const all = pts.flatMap((pl) => pl.points);
+              let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+              for (const p of all) {
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+              }
+              const pad = Math.max(maxX - minX, maxY - minY) * 0.14 || 4;
+              const vb = `${minX - pad} ${-(maxY + pad)} ${maxX - minX + pad * 2} ${maxY - minY + pad * 2}`;
+              return (
+                <button
+                  key={shape.id}
+                  type="button"
+                  onClick={() => onAddShapeTemplate(shape.id)}
+                  className="bg-[#0d0e10] hover:bg-[#1c1f24] border border-[#262a31] hover:border-[#f59e0b] rounded-[3px] p-1 flex flex-col items-center gap-0.5"
+                  title={language === 'ru' ? shape.labelRu : shape.labelEn}
+                >
+                  <svg viewBox={vb} className="w-7 h-7 stroke-[#f59e0b] fill-none" strokeWidth="2.5">
+                    {pts.map((pl, idx) => (
+                      <polyline
+                        key={idx}
+                        points={pl.points.map((p) => `${p.x},${-p.y}`).join(' ')}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    ))}
+                  </svg>
+                  <span className="text-[9px] text-[#8b929e] leading-none truncate w-full text-center">
+                    {language === 'ru' ? shape.labelRu : shape.labelEn}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : sourceMode === 'file' ? (
           <>
             <input
               ref={fileInputRef}

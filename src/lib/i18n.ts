@@ -59,6 +59,7 @@ const dict = {
 
     sourceFileTab: 'Файл',
     sourceTextTab: 'Текст',
+    sourceShapesTab: 'Фигуры',
     importBtn: 'Загрузить SVG / PNG / JPG / G-code',
     clearFile: 'Очистить',
     optimizeOrder: 'Оптимизировать путь',
@@ -251,6 +252,7 @@ const dict = {
 
     sourceFileTab: 'File',
     sourceTextTab: 'Text',
+    sourceShapesTab: 'Shapes',
     importBtn: 'Import SVG / PNG / JPG / G-code',
     clearFile: 'Clear',
     optimizeOrder: 'Optimize order',
