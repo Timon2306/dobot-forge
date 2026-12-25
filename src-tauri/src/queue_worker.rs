@@ -13,6 +13,7 @@ pub const DEVICE_QUEUE_CAPACITY: usize = 32;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum JobCommand {
+    #[serde(rename_all = "camelCase")]
     MovePtp {
         mode: PtpMode,
         x: f32,
@@ -24,19 +25,23 @@ pub enum JobCommand {
         #[serde(default)]
         segment_index: Option<usize>,
     },
+    #[serde(rename_all = "camelCase")]
     LaserDigital {
         enable_ctrl: bool,
         on: bool,
     },
+    #[serde(rename_all = "camelCase")]
     LaserPwm {
         pin: u8,
         frequency: f32,
         duty_cycle: f32,
     },
+    #[serde(rename_all = "camelCase")]
     SetCommonParams {
         velocity_ratio: f32,
         acceleration_ratio: f32,
     },
+    #[serde(rename_all = "camelCase")]
     SetCoordinateParams {
         xyz_vel: f32,
         r_vel: f32,
@@ -262,5 +267,76 @@ mod tests {
         }
         assert_eq!(qw.completed(), 40);
         assert_eq!(qw.last_completed_segment(), Some(39));
+    }
+
+    #[test]
+    fn deserializes_typescript_camelcase_job_commands() {
+        let json = r#"[
+            {"kind":"laserDigital","enableCtrl":true,"on":false},
+            {"kind":"laserDigital","enableCtrl":true,"on":true},
+            {"kind":"laserPwm","pin":4,"frequency":1000.0,"dutyCycle":65.5},
+            {"kind":"movePtp","mode":"MovlXyz","x":220.5,"y":-10.0,"z":-59.4,"r":0.0,"isRapid":true,"segmentIndex":7},
+            {"kind":"setCommonParams","velocityRatio":50.0,"accelerationRatio":40.0},
+            {"kind":"setCoordinateParams","xyzVel":100.0,"rVel":100.0,"xyzAcc":150.0,"rAcc":150.0}
+        ]"#;
+
+        let cmds: Vec<JobCommand> =
+            serde_json::from_str(json).expect("camelCase JobCommand JSON must deserialize");
+        assert_eq!(cmds.len(), 6);
+
+        match cmds[0] {
+            JobCommand::LaserDigital { enable_ctrl, on } => {
+                assert!(enable_ctrl);
+                assert!(!on);
+            }
+            _ => panic!("expected LaserDigital"),
+        }
+        match cmds[2] {
+            JobCommand::LaserPwm {
+                pin,
+                frequency,
+                duty_cycle,
+            } => {
+                assert_eq!(pin, 4);
+                assert_eq!(frequency, 1000.0);
+                assert_eq!(duty_cycle, 65.5);
+            }
+            _ => panic!("expected LaserPwm"),
+        }
+        match cmds[3] {
+            JobCommand::MovePtp {
+                is_rapid,
+                segment_index,
+                ..
+            } => {
+                assert!(is_rapid);
+                assert_eq!(segment_index, Some(7));
+            }
+            _ => panic!("expected MovePtp"),
+        }
+        match cmds[4] {
+            JobCommand::SetCommonParams {
+                velocity_ratio,
+                acceleration_ratio,
+            } => {
+                assert_eq!(velocity_ratio, 50.0);
+                assert_eq!(acceleration_ratio, 40.0);
+            }
+            _ => panic!("expected SetCommonParams"),
+        }
+        match cmds[5] {
+            JobCommand::SetCoordinateParams {
+                xyz_vel,
+                r_vel,
+                xyz_acc,
+                r_acc,
+            } => {
+                assert_eq!(xyz_vel, 100.0);
+                assert_eq!(r_vel, 100.0);
+                assert_eq!(xyz_acc, 150.0);
+                assert_eq!(r_acc, 150.0);
+            }
+            _ => panic!("expected SetCoordinateParams"),
+        }
     }
 }

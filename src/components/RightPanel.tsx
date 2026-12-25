@@ -339,11 +339,22 @@ export function RightPanel(props: RightPanelProps) {
             {/* Raster image tracing options (PNG / JPG / BMP / WebP) */}
             {source?.kind === 'image' && (
               <div className="space-y-1.5 border-t border-[#262a31] pt-2">
-                <div className="grid grid-cols-3 border border-[#262a31] rounded-[3px] overflow-hidden">
+                <div className="grid grid-cols-2 border border-[#262a31] rounded-[3px] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => onImageConfigChange({ ...imageConfig, mode: 'centerline' })}
+                    className={`h-[24px] text-[10px] font-medium ${
+                      imageConfig.mode === 'centerline'
+                        ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
+                        : 'bg-[#1c1f24] text-[#8b929e]'
+                    }`}
+                  >
+                    {t.imgCenterline}
+                  </button>
                   <button
                     type="button"
                     onClick={() => onImageConfigChange({ ...imageConfig, mode: 'contours' })}
-                    className={`h-[24px] text-[10px] font-medium ${
+                    className={`h-[24px] text-[10px] font-medium border-l border-[#262a31] ${
                       imageConfig.mode === 'contours'
                         ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
                         : 'bg-[#1c1f24] text-[#8b929e]'
@@ -354,7 +365,7 @@ export function RightPanel(props: RightPanelProps) {
                   <button
                     type="button"
                     onClick={() => onImageConfigChange({ ...imageConfig, mode: 'sketch' })}
-                    className={`h-[24px] text-[10px] font-medium border-l border-[#262a31] ${
+                    className={`h-[24px] text-[10px] font-medium border-t border-[#262a31] ${
                       imageConfig.mode === 'sketch'
                         ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
                         : 'bg-[#1c1f24] text-[#8b929e]'
@@ -365,7 +376,7 @@ export function RightPanel(props: RightPanelProps) {
                   <button
                     type="button"
                     onClick={() => onImageConfigChange({ ...imageConfig, mode: 'hatch' })}
-                    className={`h-[24px] text-[10px] font-medium border-l border-[#262a31] ${
+                    className={`h-[24px] text-[10px] font-medium border-t border-l border-[#262a31] ${
                       imageConfig.mode === 'hatch'
                         ? 'bg-[#f59e0b]/20 text-[#f59e0b]'
                         : 'bg-[#1c1f24] text-[#8b929e]'

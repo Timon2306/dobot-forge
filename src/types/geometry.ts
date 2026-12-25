@@ -70,7 +70,7 @@ export interface PaperOverlayConfig {
 }
 
 export interface ImageTraceConfig {
-  mode: 'contours' | 'sketch' | 'hatch';
+  mode: 'centerline' | 'contours' | 'sketch' | 'hatch';
   threshold: number; // 0..255
   contrast: number; // 0.5..2.5
   invert: boolean;

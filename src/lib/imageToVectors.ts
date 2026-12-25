@@ -265,6 +265,348 @@ function marchingSquaresSmooth(
 }
 
 /**
+ * Single-stroke centerline extractor using Zhang-Suen morphological thinning.
+ * Reduces thick black pen strokes in B&W line-art PNG/JPG directly to a 1-pixel
+ * skeleton so the robot draws each line once instead of tracing both edges.
+ */
+function traceCenterline(
+  w: number,
+  h: number,
+  gray: Float32Array,
+  threshold: number,
+): Polyline[] {
+  const total = w * h;
+  const bin = new Uint8Array(total);
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      bin[row + x] = gray[row + x] < threshold ? 1 : 0;
+    }
+  }
+
+  // Zhang-Suen parallel thinning (up to 64 passes)
+  const toRemove: number[] = [];
+  for (let iter = 0; iter < 64; iter++) {
+    let changed = false;
+    for (let sub = 0; sub < 2; sub++) {
+      toRemove.length = 0;
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const idx = row + x;
+          if (!bin[idx]) continue;
+
+          const p2 = bin[idx - w];
+          const p3 = bin[idx - w + 1];
+          const p4 = bin[idx + 1];
+          const p5 = bin[idx + w + 1];
+          const p6 = bin[idx + w];
+          const p7 = bin[idx + w - 1];
+          const p8 = bin[idx - 1];
+          const p9 = bin[idx - w - 1];
+
+          const b = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+          if (b < 2 || b > 6) continue;
+
+          let a = 0;
+          if (!p2 && p3) a++;
+          if (!p3 && p4) a++;
+          if (!p4 && p5) a++;
+          if (!p5 && p6) a++;
+          if (!p6 && p7) a++;
+          if (!p7 && p8) a++;
+          if (!p8 && p9) a++;
+          if (!p9 && p2) a++;
+          if (a !== 1) continue;
+
+          if (sub === 0) {
+            if (p2 * p4 * p6 !== 0 || p4 * p6 * p8 !== 0) continue;
+          } else {
+            if (p2 * p4 * p8 !== 0 || p2 * p6 * p8 !== 0) continue;
+          }
+          toRemove.push(idx);
+        }
+      }
+      if (toRemove.length > 0) {
+        for (let i = 0; i < toRemove.length; i++) {
+          bin[toRemove[i]] = 0;
+        }
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
+  // Sequential topology-preserving cleanup of redundant 90-degree L-corners
+  // so diagonal strokes don't keep staircase triangles or tiny 3-pixel loops.
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const idx = row + x;
+      if (!bin[idx]) continue;
+      const p2 = bin[idx - w];
+      const p3 = bin[idx - w + 1];
+      const p4 = bin[idx + 1];
+      const p5 = bin[idx + w + 1];
+      const p6 = bin[idx + w];
+      const p7 = bin[idx + w - 1];
+      const p8 = bin[idx - 1];
+      const p9 = bin[idx - w - 1];
+
+      if (
+        (p2 && p4 && !p6 && !p7 && !p8) ||
+        (p4 && p6 && !p8 && !p9 && !p2) ||
+        (p6 && p8 && !p2 && !p3 && !p4) ||
+        (p8 && p2 && !p4 && !p5 && !p6)
+      ) {
+        bin[idx] = 0;
+      }
+    }
+  }
+
+  // Build 8-neighbor adjacency for skeleton pixels, skipping redundant
+  // diagonal edges across orthogonal L-triples so crossings don't form
+  // 3-pixel clique triangles that bloat segment counts.
+  const neighborDirs: Array<[number, number]> = [
+    [-1, -1], [0, -1], [1, -1],
+    [-1, 0],           [1, 0],
+    [-1, 1],  [0, 1],  [1, 1],
+  ];
+  const neighbors = new Map<number, number[]>();
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const u = row + x;
+      if (!bin[u]) continue;
+      const nb: number[] = [];
+      for (let k = 0; k < 8; k++) {
+        const [dx, dy] = neighborDirs[k];
+        const nx = x + dx;
+        const ny = y + dy;
+        const v = ny * w + nx;
+        if (!bin[v]) continue;
+        if (dx !== 0 && dy !== 0 && (bin[row + nx] || bin[ny * w + x])) continue;
+        nb.push(v);
+      }
+      if (nb.length > 0) neighbors.set(u, nb);
+    }
+  }
+
+  const visitedEdges = new Set<number>();
+  const edgeKey = (a: number, b: number) => (a < b ? a * total + b : b * total + a);
+  const toPoint = (idx: number): Point2D => ({
+    x: idx % w,
+    y: Math.floor(idx / w),
+  });
+
+  const smoothPinned = (pts: Point2D[], closed: boolean): Point2D[] => {
+    if (pts.length < 3) return pts;
+    const out: Point2D[] = new Array(pts.length);
+    const n = closed ? pts.length - 1 : pts.length;
+    if (closed) {
+      for (let i = 0; i < n; i++) {
+        const prev = pts[(i - 1 + n) % n];
+        const curr = pts[i];
+        const next = pts[(i + 1) % n];
+        out[i] = {
+          x: prev.x * 0.25 + curr.x * 0.5 + next.x * 0.25,
+          y: prev.y * 0.25 + curr.y * 0.5 + next.y * 0.25,
+        };
+      }
+      out[n] = { ...out[0] };
+    } else {
+      out[0] = pts[0];
+      for (let i = 1; i < n - 1; i++) {
+        const prev = pts[i - 1];
+        const curr = pts[i];
+        const next = pts[i + 1];
+        out[i] = {
+          x: prev.x * 0.25 + curr.x * 0.5 + next.x * 0.25,
+          y: prev.y * 0.25 + curr.y * 0.5 + next.y * 0.25,
+        };
+      }
+      out[n - 1] = pts[n - 1];
+    }
+    return out;
+  };
+
+  const polylines: Polyline[] = [];
+
+  const traceFrom = (start: number, firstNext: number, forceCycle: boolean) => {
+    visitedEdges.add(edgeKey(start, firstNext));
+    const chain: number[] = [start, firstNext];
+    let prev = start;
+    let curr = firstNext;
+
+    while (true) {
+      const nb = neighbors.get(curr);
+      if (!nb || nb.length !== 2) break;
+      const next = nb[0] === prev ? nb[1] : nb[0];
+      const ek = edgeKey(curr, next);
+      if (visitedEdges.has(ek)) break;
+      visitedEdges.add(ek);
+      chain.push(next);
+      prev = curr;
+      curr = next;
+      if (curr === start) break;
+    }
+
+    const startDeg = neighbors.get(chain[0])?.length ?? 0;
+    const endDeg = neighbors.get(chain[chain.length - 1])?.length ?? 0;
+    const closed = forceCycle || (chain.length >= 4 && chain[0] === chain[chain.length - 1]);
+
+    // Calculate raw arc length in pixels
+    let arcLen = 0;
+    for (let i = 1; i < chain.length; i++) {
+      const dx = (chain[i] % w) - (chain[i - 1] % w);
+      const dy = Math.floor(chain[i] / w) - Math.floor(chain[i - 1] / w);
+      arcLen += Math.hypot(dx, dy);
+    }
+
+    // Drop tiny junction spurs (<= 2.5 px) and isolated noise specks (< 2.2 px),
+    // but always KEEP junction-to-junction bridge edges so lines never develop gaps.
+    const isJunctionSpur = (startDeg >= 3 && endDeg === 1) || (endDeg >= 3 && startDeg === 1);
+    const isIsolatedSpeck = startDeg === 1 && endDeg === 1;
+    if (isJunctionSpur && arcLen <= 2.5) return;
+    if (!closed && isIsolatedSpeck && arcLen < 2.2) return;
+
+    const pts = chain.map(toPoint);
+    if (closed && chain[0] !== chain[chain.length - 1]) {
+      pts.push({ ...pts[0] });
+    }
+    const smoothed = smoothPinned(pts, closed);
+    const simplified = simplifyRDP(smoothed, 0.42);
+    if (simplified.length >= 2) {
+      polylines.push({
+        points: simplified,
+        closed,
+        source: 'outline',
+      });
+    }
+  };
+
+  // Pass 1: trace all chains starting from endpoints (deg=1) and junctions (deg>=3)
+  for (const [u, nb] of neighbors) {
+    if (nb.length === 2) continue;
+    for (const v of nb) {
+      if (!visitedEdges.has(edgeKey(u, v))) {
+        traceFrom(u, v, false);
+      }
+    }
+  }
+
+  // Pass 2: trace pure closed loops (all pixels have deg=2)
+  for (const [u, nb] of neighbors) {
+    for (const v of nb) {
+      if (!visitedEdges.has(edgeKey(u, v))) {
+        traceFrom(u, v, true);
+      }
+    }
+  }
+
+  return mergeSmoothChains(polylines);
+}
+
+/**
+ * Merges open polyline chains that share an endpoint and continue smoothly
+ * (turning angle <= ~50 deg) so crossings and T-junctions become long single
+ * pen strokes instead of dozens of tiny lift-and-plunge fragments.
+ */
+function mergeSmoothChains(input: Polyline[]): Polyline[] {
+  const closed: Polyline[] = [];
+  const open: Point2D[][] = [];
+  for (const pl of input) {
+    if (pl.closed) closed.push(pl);
+    else if (pl.points.length >= 2) open.push([...pl.points]);
+  }
+
+  const key = (p: Point2D) => `${Math.round(p.x * 100)},${Math.round(p.y * 100)}`;
+  const unitDir = (a: Point2D, b: Point2D): Point2D => {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return { x: dx / len, y: dy / len };
+  };
+
+  // Build endpoint lookup: key -> list of [chainIdx, isEnd]
+  const alive = new Uint8Array(open.length).fill(1);
+  const endpoints = new Map<string, Array<{ idx: number; atEnd: boolean }>>();
+  const addEp = (idx: number, atEnd: boolean) => {
+    const pts = open[idx];
+    const k = key(atEnd ? pts[pts.length - 1] : pts[0]);
+    const list = endpoints.get(k);
+    if (list) list.push({ idx, atEnd });
+    else endpoints.set(k, [{ idx, atEnd }]);
+  };
+  for (let i = 0; i < open.length; i++) {
+    addEp(i, false);
+    addEp(i, true);
+  }
+
+  const MIN_DOT = 0.64; // <= ~50 deg turn
+  for (let i = 0; i < open.length; i++) {
+    if (!alive[i]) continue;
+    let merged = true;
+    while (merged) {
+      merged = false;
+      const ptsA = open[i];
+      for (const endA of [true, false]) {
+        const tipA = endA ? ptsA[ptsA.length - 1] : ptsA[0];
+        const prevA = endA ? ptsA[ptsA.length - 2] : ptsA[1];
+        const outDir = unitDir(prevA, tipA);
+        const list = endpoints.get(key(tipA));
+        if (!list) continue;
+
+        let bestIdx = -1;
+        let bestAtEnd = false;
+        let bestDot = MIN_DOT;
+
+        for (const cand of list) {
+          if (cand.idx === i || !alive[cand.idx]) continue;
+          const ptsB = open[cand.idx];
+          const bTip = cand.atEnd ? ptsB[ptsB.length - 1] : ptsB[0];
+          const bNext = cand.atEnd ? ptsB[ptsB.length - 2] : ptsB[1];
+          if (key(bTip) !== key(tipA)) continue;
+          const inDir = unitDir(bTip, bNext);
+          const dot = outDir.x * inDir.x + outDir.y * inDir.y;
+          if (dot > bestDot) {
+            bestDot = dot;
+            bestIdx = cand.idx;
+            bestAtEnd = cand.atEnd;
+          }
+        }
+
+        if (bestIdx !== -1) {
+          const ptsB = bestAtEnd ? open[bestIdx].slice().reverse() : open[bestIdx];
+          if (endA) {
+            open[i] = ptsA.concat(ptsB.slice(1));
+          } else {
+            open[i] = ptsB.slice().reverse().concat(ptsA.slice(1));
+          }
+          alive[bestIdx] = 0;
+          // Register new exposed endpoint
+          const newTipKey = key(endA ? open[i][open[i].length - 1] : open[i][0]);
+          const tgt = endpoints.get(newTipKey);
+          if (tgt) tgt.push({ idx: i, atEnd: endA });
+          else endpoints.set(newTipKey, [{ idx: i, atEnd: endA }]);
+          merged = true;
+          break;
+        }
+      }
+    }
+  }
+
+  const out: Polyline[] = [...closed];
+  for (let i = 0; i < open.length; i++) {
+    if (!alive[i]) continue;
+    const pts = open[i];
+    const isLoop = pts.length >= 4 && key(pts[0]) === key(pts[pts.length - 1]);
+    out.push({ points: pts, closed: isLoop, source: 'outline' });
+  }
+  return out;
+}
+
+/**
  * Clean sub-pixel contours without an artificial outer border frame.
  */
 function traceContours(
@@ -396,11 +738,13 @@ export function traceImageToVectors(
   const { w, h, gray } = sampleGrayscale(loaded, maxDim, cfg.contrast, cfg.invert);
 
   const raw =
-    cfg.mode === 'hatch'
-      ? traceCrossHatchWithEdges(w, h, gray, cfg)
-      : cfg.mode === 'sketch'
-        ? traceSketchEdges(w, h, gray, cfg.threshold)
-        : traceContours(w, h, gray, cfg.threshold);
+    cfg.mode === 'centerline'
+      ? traceCenterline(w, h, gray, cfg.threshold)
+      : cfg.mode === 'hatch'
+        ? traceCrossHatchWithEdges(w, h, gray, cfg)
+        : cfg.mode === 'sketch'
+          ? traceSketchEdges(w, h, gray, cfg.threshold)
+          : traceContours(w, h, gray, cfg.threshold);
 
   if (raw.length === 0) {
     throw new Error('No lines detected — try adjusting Threshold or Invert');

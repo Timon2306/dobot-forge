@@ -66,6 +66,7 @@ const dict = {
     tolLabel: 'Точность',
 
     imgMode: 'Режим обработки',
+    imgCenterline: '1 линия',
     imgContours: 'Контуры',
     imgSketch: 'Эскиз',
     imgHatch: 'Штриховка+',
@@ -279,6 +280,7 @@ const dict = {
     tolLabel: 'Tol',
 
     imgMode: 'Trace Mode',
+    imgCenterline: 'Centerline',
     imgContours: 'Contours',
     imgSketch: 'Sketch',
     imgHatch: 'Cross-Hatch',
