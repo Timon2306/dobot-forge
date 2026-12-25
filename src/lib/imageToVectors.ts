@@ -54,6 +54,8 @@ function sampleGrayscale(
 
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, w, h);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(loaded.img, 0, 0, w, h);
 
   const pixels = ctx.getImageData(0, 0, w, h).data;
@@ -83,7 +85,7 @@ function applyAdaptiveThreshold(
   gray: Float32Array,
   threshold: number,
 ): Float32Array {
-  const radius = Math.max(4, Math.min(12, Math.round(Math.max(w, h) / 56)));
+  const radius = Math.max(4, Math.min(18, Math.round(Math.max(w, h) / 56)));
   const cBias = Math.max(4, Math.min(48, (260 - threshold) * 0.25));
   const stride = w + 1;
   const sat = new Float32Array(stride * (h + 1));
@@ -447,37 +449,45 @@ function traceCenterline(
     y: Math.floor(idx / w),
   });
 
-  const smoothPinned = (pts: Point2D[], closed: boolean): Point2D[] => {
-    if (pts.length < 3) return pts;
-    const out: Point2D[] = new Array(pts.length);
-    const n = closed ? pts.length - 1 : pts.length;
-    if (closed) {
-      for (let i = 0; i < n; i++) {
-        const prev = pts[(i - 1 + n) % n];
-        const curr = pts[i];
-        const next = pts[(i + 1) % n];
-        out[i] = {
-          x: prev.x * 0.25 + curr.x * 0.5 + next.x * 0.25,
-          y: prev.y * 0.25 + curr.y * 0.5 + next.y * 0.25,
-        };
+  const smoothPinned = (pts: Point2D[], closed: boolean, passes: number): Point2D[] => {
+    let cur = pts;
+    for (let pass = 0; pass < passes; pass++) {
+      if (cur.length < 3) return cur;
+      const out: Point2D[] = new Array(cur.length);
+      const n = closed ? cur.length - 1 : cur.length;
+      if (closed) {
+        for (let i = 0; i < n; i++) {
+          const prev = cur[(i - 1 + n) % n];
+          const curr = cur[i];
+          const next = cur[(i + 1) % n];
+          out[i] = {
+            x: prev.x * 0.25 + curr.x * 0.5 + next.x * 0.25,
+            y: prev.y * 0.25 + curr.y * 0.5 + next.y * 0.25,
+          };
+        }
+        out[n] = { ...out[0] };
+      } else {
+        out[0] = cur[0];
+        for (let i = 1; i < n - 1; i++) {
+          const prev = cur[i - 1];
+          const curr = cur[i];
+          const next = cur[i + 1];
+          out[i] = {
+            x: prev.x * 0.25 + curr.x * 0.5 + next.x * 0.25,
+            y: prev.y * 0.25 + curr.y * 0.5 + next.y * 0.25,
+          };
+        }
+        out[n - 1] = cur[n - 1];
       }
-      out[n] = { ...out[0] };
-    } else {
-      out[0] = pts[0];
-      for (let i = 1; i < n - 1; i++) {
-        const prev = pts[i - 1];
-        const curr = pts[i];
-        const next = pts[i + 1];
-        out[i] = {
-          x: prev.x * 0.25 + curr.x * 0.5 + next.x * 0.25,
-          y: prev.y * 0.25 + curr.y * 0.5 + next.y * 0.25,
-        };
-      }
-      out[n - 1] = pts[n - 1];
+      cur = out;
     }
-    return out;
+    return cur;
   };
 
+  const maxDim = Math.max(w, h);
+  const spurLimit = Math.max(2.5, Math.min(4.5, maxDim / 200));
+  const speckLimit = Math.max(2.2, Math.min(4.0, maxDim / 220));
+  const rdpEps = Math.max(0.35, Math.min(0.55, maxDim / 1500));
   const polylines: Polyline[] = [];
 
   const traceFrom = (start: number, firstNext: number, forceCycle: boolean) => {
@@ -511,22 +521,20 @@ function traceCenterline(
       arcLen += Math.hypot(dx, dy);
     }
 
-    // Drop tiny junction spurs (<= 2.5 px) and isolated noise specks (< 2.2 px),
+    // Drop tiny junction spurs and isolated noise specks,
     // but always KEEP junction-to-junction bridge edges so lines never develop gaps.
     const isJunctionSpur = (startDeg >= 3 && endDeg === 1) || (endDeg >= 3 && startDeg === 1);
     const isIsolatedSpeck = startDeg === 1 && endDeg === 1;
-    if (isJunctionSpur && arcLen <= 2.5) return;
-    if (!closed && isIsolatedSpeck && arcLen < 2.2) return;
+    if (isJunctionSpur && arcLen <= spurLimit) return;
+    if (!closed && isIsolatedSpeck && arcLen < speckLimit) return;
 
     const pts = chain.map(toPoint);
     if (closed && chain[0] !== chain[chain.length - 1]) {
       pts.push({ ...pts[0] });
     }
-    const smoothed = smoothPinned(pts, closed);
-    const simplified = simplifyRDP(smoothed, 0.42);
-    if (simplified.length >= 2) {
+    if (pts.length >= 2) {
       polylines.push({
-        points: simplified,
+        points: pts,
         closed,
         source: 'outline',
       });
@@ -552,13 +560,31 @@ function traceCenterline(
     }
   }
 
-  return mergeSmoothChains(polylines);
+  // Merge smoothly through crossings BEFORE smoothing & RDP so curves have
+  // no angle kinks at T-junctions and use multi-pixel tangents instead of 8-dir pixels.
+  const merged = mergeSmoothChains(polylines);
+  const gapMax = Math.max(2.0, Math.min(4.0, maxDim / 230));
+  const bridged = bridgeCollinearGaps(merged, gapMax);
+
+  const result: Polyline[] = [];
+  for (const pl of bridged) {
+    const smoothed = smoothPinned(pl.points, pl.closed, 3);
+    const simplified = simplifyRDP(smoothed, rdpEps);
+    if (simplified.length >= 2) {
+      result.push({
+        points: simplified,
+        closed: pl.closed,
+        source: 'outline',
+      });
+    }
+  }
+  return result;
 }
 
 /**
  * Merges open polyline chains that share an endpoint and continue smoothly
- * (turning angle <= ~50 deg) so crossings and T-junctions become long single
- * pen strokes instead of dozens of tiny lift-and-plunge fragments.
+ * (multi-pixel chord tangent turning angle <= ~52 deg) so crossings and
+ * T-junctions become long continuous pen strokes.
  */
 function mergeSmoothChains(input: Polyline[]): Polyline[] {
   const closed: Polyline[] = [];
@@ -569,14 +595,16 @@ function mergeSmoothChains(input: Polyline[]): Polyline[] {
   }
 
   const key = (p: Point2D) => `${Math.round(p.x * 100)},${Math.round(p.y * 100)}`;
-  const unitDir = (a: Point2D, b: Point2D): Point2D => {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
+  const tipDir = (pts: Point2D[], atEnd: boolean, outward: boolean): Point2D => {
+    const look = Math.min(6, pts.length - 1);
+    const tip = atEnd ? pts[pts.length - 1] : pts[0];
+    const back = atEnd ? pts[pts.length - 1 - look] : pts[look];
+    const dx = outward ? tip.x - back.x : back.x - tip.x;
+    const dy = outward ? tip.y - back.y : back.y - tip.y;
     const len = Math.hypot(dx, dy) || 1;
     return { x: dx / len, y: dy / len };
   };
 
-  // Build endpoint lookup: key -> list of [chainIdx, isEnd]
   const alive = new Uint8Array(open.length).fill(1);
   const endpoints = new Map<string, Array<{ idx: number; atEnd: boolean }>>();
   const addEp = (idx: number, atEnd: boolean) => {
@@ -591,7 +619,7 @@ function mergeSmoothChains(input: Polyline[]): Polyline[] {
     addEp(i, true);
   }
 
-  const MIN_DOT = 0.64; // <= ~50 deg turn
+  const MIN_DOT = 0.61; // <= ~52 deg turn
   for (let i = 0; i < open.length; i++) {
     if (!alive[i]) continue;
     let merged = true;
@@ -600,8 +628,7 @@ function mergeSmoothChains(input: Polyline[]): Polyline[] {
       const ptsA = open[i];
       for (const endA of [true, false]) {
         const tipA = endA ? ptsA[ptsA.length - 1] : ptsA[0];
-        const prevA = endA ? ptsA[ptsA.length - 2] : ptsA[1];
-        const outDir = unitDir(prevA, tipA);
+        const outDir = tipDir(ptsA, endA, true);
         const list = endpoints.get(key(tipA));
         if (!list) continue;
 
@@ -613,9 +640,8 @@ function mergeSmoothChains(input: Polyline[]): Polyline[] {
           if (cand.idx === i || !alive[cand.idx]) continue;
           const ptsB = open[cand.idx];
           const bTip = cand.atEnd ? ptsB[ptsB.length - 1] : ptsB[0];
-          const bNext = cand.atEnd ? ptsB[ptsB.length - 2] : ptsB[1];
           if (key(bTip) !== key(tipA)) continue;
-          const inDir = unitDir(bTip, bNext);
+          const inDir = tipDir(ptsB, cand.atEnd, false);
           const dot = outDir.x * inDir.x + outDir.y * inDir.y;
           if (dot > bestDot) {
             bestDot = dot;
@@ -632,7 +658,6 @@ function mergeSmoothChains(input: Polyline[]): Polyline[] {
             open[i] = ptsB.slice().reverse().concat(ptsA.slice(1));
           }
           alive[bestIdx] = 0;
-          // Register new exposed endpoint
           const newTipKey = key(endA ? open[i][open[i].length - 1] : open[i][0]);
           const tgt = endpoints.get(newTipKey);
           if (tgt) tgt.push({ idx: i, atEnd: endA });
@@ -650,6 +675,84 @@ function mergeSmoothChains(input: Polyline[]): Polyline[] {
     const pts = open[i];
     const isLoop = pts.length >= 4 && key(pts[0]) === key(pts[pts.length - 1]);
     out.push({ points: pts, closed: isLoop, source: 'outline' });
+  }
+  return out;
+}
+
+/**
+ * Safely bridges tiny collinear micro-gaps (e.g., 1-3 px breaks from faint
+ * anti-aliased strokes) without accidentally connecting unrelated parallel lines.
+ */
+function bridgeCollinearGaps(input: Polyline[], maxDist: number): Polyline[] {
+  const closed: Polyline[] = [];
+  const open: Point2D[][] = [];
+  for (const pl of input) {
+    if (pl.closed) closed.push(pl);
+    else if (pl.points.length >= 2) open.push(pl.points);
+  }
+
+  const tipDir = (pts: Point2D[], atEnd: boolean, outward: boolean): Point2D => {
+    const look = Math.min(6, pts.length - 1);
+    const tip = atEnd ? pts[pts.length - 1] : pts[0];
+    const back = atEnd ? pts[pts.length - 1 - look] : pts[look];
+    const dx = outward ? tip.x - back.x : back.x - tip.x;
+    const dy = outward ? tip.y - back.y : back.y - tip.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return { x: dx / len, y: dy / len };
+  };
+
+  const alive = new Uint8Array(open.length).fill(1);
+  const maxDistSq = maxDist * maxDist;
+
+  for (let i = 0; i < open.length; i++) {
+    if (!alive[i]) continue;
+    for (const endA of [true, false]) {
+      const ptsA = open[i];
+      const tipA = endA ? ptsA[ptsA.length - 1] : ptsA[0];
+      const dirA = tipDir(ptsA, endA, true);
+
+      let bestJ = -1;
+      let bestEndB = false;
+      let bestScore = maxDistSq;
+
+      for (let j = i + 1; j < open.length; j++) {
+        if (!alive[j]) continue;
+        const ptsB = open[j];
+        for (const endB of [false, true]) {
+          const tipB = endB ? ptsB[ptsB.length - 1] : ptsB[0];
+          const gx = tipB.x - tipA.x;
+          const gy = tipB.y - tipA.y;
+          const dSq = gx * gx + gy * gy;
+          if (dSq < 0.01 || dSq > bestScore) continue;
+          const d = Math.sqrt(dSq);
+          const gnx = gx / d;
+          const gny = gy / d;
+          const dirB = tipDir(ptsB, endB, false);
+          // Gap vector must align tightly with outgoing A and incoming B tangents
+          if (dirA.x * gnx + dirA.y * gny < 0.8) continue;
+          if (dirB.x * gnx + dirB.y * gny < 0.8) continue;
+          if (dirA.x * dirB.x + dirA.y * dirB.y < 0.8) continue;
+          bestScore = dSq;
+          bestJ = j;
+          bestEndB = endB;
+        }
+      }
+
+      if (bestJ !== -1) {
+        const ptsB = bestEndB ? open[bestJ].slice().reverse() : open[bestJ];
+        if (endA) {
+          open[i] = ptsA.concat(ptsB);
+        } else {
+          open[i] = ptsB.slice().reverse().concat(ptsA);
+        }
+        alive[bestJ] = 0;
+      }
+    }
+  }
+
+  const out: Polyline[] = [...closed];
+  for (let i = 0; i < open.length; i++) {
+    if (alive[i]) out.push({ points: open[i], closed: false, source: 'outline' });
   }
   return out;
 }
@@ -782,11 +885,13 @@ export function traceImageToVectors(
   loaded: LoadedImage,
   cfg: ImageTraceConfig,
 ): ImportedVectorSource {
-  const maxDim = Math.max(64, Math.min(500, cfg.resolutionPx));
+  const maxDim = Math.max(64, Math.min(1000, cfg.resolutionPx));
   const sampled = sampleGrayscale(loaded, maxDim, cfg.contrast, cfg.invert);
   const w = sampled.w;
   const h = sampled.h;
   const useAdaptive = Boolean(cfg.adaptive) && (cfg.mode === 'centerline' || cfg.mode === 'contours');
+  // Apply adaptive local thresholding directly to the crisp sampled image so
+  // 1-pixel thin lines never wash out into white background before thinning.
   const gray = useAdaptive ? applyAdaptiveThreshold(w, h, sampled.gray, cfg.threshold) : sampled.gray;
   const effThresh = useAdaptive ? 128 : cfg.threshold;
 

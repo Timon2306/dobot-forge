@@ -431,13 +431,13 @@ export function RightPanel(props: RightPanelProps) {
                     <input
                       type="number"
                       min="64"
-                      max="500"
-                      step="20"
+                      max="1000"
+                      step="50"
                       value={imageConfig.resolutionPx}
                       onChange={(e) =>
                         onImageConfigChange({
                           ...imageConfig,
-                          resolutionPx: Math.max(64, Math.min(500, Number(e.target.value) || 400)),
+                          resolutionPx: Math.max(64, Math.min(1000, Number(e.target.value) || 700)),
                         })
                       }
                       className="h-[22px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"

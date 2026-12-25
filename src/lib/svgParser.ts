@@ -399,6 +399,26 @@ export function parseSvgToVectors(
     throw new Error('Invalid SVG file');
   }
 
+  const rootEl = doc.documentElement;
+  let refSpan = 100;
+  const vbAttr = rootEl.getAttribute('viewBox');
+  if (vbAttr) {
+    const parts = vbAttr.trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && Number.isFinite(parts[2]) && Number.isFinite(parts[3])) {
+      refSpan = Math.max(Math.abs(parts[2]), Math.abs(parts[3]), 10);
+    }
+  } else {
+    const wAttr = parseFloat(rootEl.getAttribute('width') || '');
+    const hAttr = parseFloat(rootEl.getAttribute('height') || '');
+    if (Number.isFinite(wAttr) && Number.isFinite(hAttr)) {
+      refSpan = Math.max(wAttr, hAttr, 10);
+    }
+  }
+  // Interpret toleranceMm / mergeDistMm relative to a ~100 mm drawing regardless of SVG viewBox units
+  const worldScale = Math.max(1, refSpan / 100);
+  const effTol = toleranceMm * worldScale;
+  const effMerge = mergeDistMm * worldScale;
+
   const collected: Polyline[] = [];
 
   const visit = (el: Element, parentMat: Mat2D) => {
@@ -408,6 +428,8 @@ export function parseSvgToVectors(
     }
     const localMat = parseTransformAttr(el.getAttribute('transform'));
     const mat = mulMat(parentMat, localMat);
+    const matScale = Math.max(1e-4, Math.hypot(mat[0], mat[1]));
+    const localTol = effTol / matScale;
 
     const num = (name: string, fallback = 0) => {
       const v = el.getAttribute(name);
@@ -417,7 +439,7 @@ export function parseSvgToVectors(
     const pushPts = (pts: Point2D[], closed: boolean) => {
       if (pts.length < 2) return;
       const transformed = pts.map((p) => applyMat(mat, p));
-      const deduped = dedupePolyline(transformed, mergeDistMm);
+      const deduped = dedupePolyline(transformed, effMerge);
       if (deduped.length >= 2) {
         collected.push({ points: deduped, closed, source: 'outline' });
       }
@@ -427,7 +449,7 @@ export function parseSvgToVectors(
       case 'path': {
         const d = el.getAttribute('d');
         if (d) {
-          for (const pl of parsePathData(d, toleranceMm)) {
+          for (const pl of parsePathData(d, localTol)) {
             pushPts(pl.points, pl.closed);
           }
         }
@@ -454,7 +476,7 @@ export function parseSvgToVectors(
           if (ry > 0 && rx === 0) rx = ry;
           if (rx > 0 && ry > 0) {
             const d = `M ${x + rx} ${y} H ${x + w - rx} A ${rx} ${ry} 0 0 1 ${x + w} ${y + ry} V ${y + h - ry} A ${rx} ${ry} 0 0 1 ${x + w - rx} ${y + h} H ${x + rx} A ${rx} ${ry} 0 0 1 ${x} ${y + h - ry} V ${y + ry} A ${rx} ${ry} 0 0 1 ${x + rx} ${y} Z`;
-            for (const pl of parsePathData(d, toleranceMm)) {
+            for (const pl of parsePathData(d, localTol)) {
               pushPts(pl.points, true);
             }
           } else {
@@ -474,13 +496,13 @@ export function parseSvgToVectors(
       }
       case 'circle': {
         const r = num('r');
-        if (r > 0) pushPts(sampleEllipse(num('cx'), num('cy'), r, r, toleranceMm), true);
+        if (r > 0) pushPts(sampleEllipse(num('cx'), num('cy'), r, r, localTol), true);
         break;
       }
       case 'ellipse': {
         const rx = num('rx');
         const ry = num('ry');
-        if (rx > 0 && ry > 0) pushPts(sampleEllipse(num('cx'), num('cy'), rx, ry, toleranceMm), true);
+        if (rx > 0 && ry > 0) pushPts(sampleEllipse(num('cx'), num('cy'), rx, ry, localTol), true);
         break;
       }
       case 'polyline': {

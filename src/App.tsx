@@ -77,12 +77,12 @@ const INITIAL_PAPER: PaperOverlayConfig = {
 };
 
 const INITIAL_IMAGE_CFG: ImageTraceConfig = {
-  mode: 'contours',
-  threshold: 140,
+  mode: 'centerline',
+  threshold: 185,
   contrast: 1.1,
   invert: false,
-  adaptive: false,
-  resolutionPx: 400,
+  adaptive: true,
+  resolutionPx: 700,
   hatchSpacingMm: 1.2,
   hatchAngleDeg: 45,
 };
