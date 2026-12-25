@@ -396,7 +396,7 @@ export function RightPanel(props: RightPanelProps) {
                   <input
                     type="range"
                     min="20"
-                    max="235"
+                    max="250"
                     value={imageConfig.threshold}
                     onChange={(e) =>
                       onImageConfigChange({ ...imageConfig, threshold: Number(e.target.value) })
@@ -437,23 +437,36 @@ export function RightPanel(props: RightPanelProps) {
                       onChange={(e) =>
                         onImageConfigChange({
                           ...imageConfig,
-                          resolutionPx: Math.max(64, Math.min(500, Number(e.target.value) || 260)),
+                          resolutionPx: Math.max(64, Math.min(500, Number(e.target.value) || 400)),
                         })
                       }
                       className="h-[22px] bg-[#0d0e10] border border-[#262a31] rounded-[3px] px-1.5 font-mono tabular-nums text-[11px] text-[#e5e7eb]"
                     />
                   </label>
-                  <label className="flex items-center gap-1.5 text-[11px] text-[#8b929e] pt-3.5">
-                    <input
-                      type="checkbox"
-                      checked={imageConfig.invert}
-                      onChange={(e) =>
-                        onImageConfigChange({ ...imageConfig, invert: e.target.checked })
-                      }
-                      className="accent-[#f59e0b]"
-                    />
-                    {t.imgInvert}
-                  </label>
+                  <div className="flex flex-col justify-end gap-1">
+                    <label className="flex items-center gap-1.5 text-[10px] text-[#8b929e]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(imageConfig.adaptive)}
+                        onChange={(e) =>
+                          onImageConfigChange({ ...imageConfig, adaptive: e.target.checked })
+                        }
+                        className="accent-[#f59e0b]"
+                      />
+                      {t.imgAdaptive}
+                    </label>
+                    <label className="flex items-center gap-1.5 text-[10px] text-[#8b929e]">
+                      <input
+                        type="checkbox"
+                        checked={imageConfig.invert}
+                        onChange={(e) =>
+                          onImageConfigChange({ ...imageConfig, invert: e.target.checked })
+                        }
+                        className="accent-[#f59e0b]"
+                      />
+                      {t.imgInvert}
+                    </label>
+                  </div>
                 </div>
 
                 {imageConfig.mode === 'hatch' && (

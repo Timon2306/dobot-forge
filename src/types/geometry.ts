@@ -74,6 +74,7 @@ export interface ImageTraceConfig {
   threshold: number; // 0..255
   contrast: number; // 0.5..2.5
   invert: boolean;
+  adaptive?: boolean; // local mean threshold for thin/light-gray line-art
   resolutionPx: number; // max dimension for sampling grid
   hatchSpacingMm: number;
   hatchAngleDeg: number;

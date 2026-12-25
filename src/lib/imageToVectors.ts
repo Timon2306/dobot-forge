@@ -72,6 +72,54 @@ function sampleGrayscale(
   return { w, h, gray };
 }
 
+/**
+ * Integral-image local mean adaptive thresholding for thin or faint gray line-art.
+ * Pixels darker than their local (2r+1)x(2r+1) neighborhood by `cBias` stay dark (0),
+ * while background lighting variations and JPEG halos become white (255).
+ */
+function applyAdaptiveThreshold(
+  w: number,
+  h: number,
+  gray: Float32Array,
+  threshold: number,
+): Float32Array {
+  const radius = Math.max(4, Math.min(12, Math.round(Math.max(w, h) / 56)));
+  const cBias = Math.max(4, Math.min(48, (260 - threshold) * 0.25));
+  const stride = w + 1;
+  const sat = new Float32Array(stride * (h + 1));
+
+  for (let y = 0; y < h; y++) {
+    let rowSum = 0;
+    const rowOff = y * w;
+    const satRow = (y + 1) * stride;
+    const satPrev = y * stride;
+    for (let x = 0; x < w; x++) {
+      rowSum += gray[rowOff + x];
+      sat[satRow + x + 1] = sat[satPrev + x + 1] + rowSum;
+    }
+  }
+
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(h - 1, y + radius);
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(w - 1, x + radius);
+      const cnt = (x1 - x0 + 1) * (y1 - y0 + 1);
+      const sum =
+        sat[(y1 + 1) * stride + (x1 + 1)] -
+        sat[y0 * stride + (x1 + 1)] -
+        sat[(y1 + 1) * stride + x0] +
+        sat[y0 * stride + x0];
+      const mean = sum / cnt;
+      out[rowOff + x] = mean - gray[rowOff + x] > cBias ? 0 : 255;
+    }
+  }
+  return out;
+}
+
 function perpDistance(p: Point2D, a: Point2D, b: Point2D): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -735,16 +783,21 @@ export function traceImageToVectors(
   cfg: ImageTraceConfig,
 ): ImportedVectorSource {
   const maxDim = Math.max(64, Math.min(500, cfg.resolutionPx));
-  const { w, h, gray } = sampleGrayscale(loaded, maxDim, cfg.contrast, cfg.invert);
+  const sampled = sampleGrayscale(loaded, maxDim, cfg.contrast, cfg.invert);
+  const w = sampled.w;
+  const h = sampled.h;
+  const useAdaptive = Boolean(cfg.adaptive) && (cfg.mode === 'centerline' || cfg.mode === 'contours');
+  const gray = useAdaptive ? applyAdaptiveThreshold(w, h, sampled.gray, cfg.threshold) : sampled.gray;
+  const effThresh = useAdaptive ? 128 : cfg.threshold;
 
   const raw =
     cfg.mode === 'centerline'
-      ? traceCenterline(w, h, gray, cfg.threshold)
+      ? traceCenterline(w, h, gray, effThresh)
       : cfg.mode === 'hatch'
-        ? traceCrossHatchWithEdges(w, h, gray, cfg)
+        ? traceCrossHatchWithEdges(w, h, sampled.gray, cfg)
         : cfg.mode === 'sketch'
-          ? traceSketchEdges(w, h, gray, cfg.threshold)
-          : traceContours(w, h, gray, cfg.threshold);
+          ? traceSketchEdges(w, h, sampled.gray, cfg.threshold)
+          : traceContours(w, h, gray, effThresh);
 
   if (raw.length === 0) {
     throw new Error('No lines detected — try adjusting Threshold or Invert');

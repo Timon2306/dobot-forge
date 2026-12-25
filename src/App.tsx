@@ -81,7 +81,8 @@ const INITIAL_IMAGE_CFG: ImageTraceConfig = {
   threshold: 140,
   contrast: 1.1,
   invert: false,
-  resolutionPx: 260,
+  adaptive: false,
+  resolutionPx: 400,
   hatchSpacingMm: 1.2,
   hatchAngleDeg: 45,
 };
